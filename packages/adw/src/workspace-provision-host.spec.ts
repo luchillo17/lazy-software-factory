@@ -171,7 +171,7 @@ describe("WorkspaceProvision.Host locked install", () => {
 
       assert.deepStrictEqual(
         observedCommands(yield* Ref.get(calls)).filter((c) => c[0] === "npm"),
-        [["npm", "ci"]]
+        [["npm", "ci", "--include=dev"]]
       );
       assert.isFalse(
         (yield* Ref.get(calls)).some((c) => c.command === "corepack")
@@ -217,7 +217,7 @@ describe("WorkspaceProvision.Host locked install", () => {
       const cmds = observedCommands(yield* Ref.get(calls));
       assert.deepStrictEqual(
         cmds.filter((c) => c[0] === "npm" || c[0] === "corepack"),
-        [["npm", "ci"]]
+        [["npm", "ci", "--include=dev"]]
       );
     })
   );
@@ -297,30 +297,48 @@ describe("WorkspaceProvision.Host locked install", () => {
       })
   );
 
-  it.effect("skips install when no lockfile or packageManager is present", () =>
+  it.effect("rejects dependencies without a lockfile before any install", () =>
     Effect.gen(function* () {
       const calls = yield* Ref.make<ExecCall[]>([]);
       const sandbox = recordingSandbox(calls, {
-        packageJson: JSON.stringify({ name: "app" }),
+        packageJson: JSON.stringify({ devDependencies: { vitest: "^5.0.0" } }),
       });
-
-      yield* provision(sandbox, "T-1");
-
-      const observed = yield* Ref.get(calls);
+      const error = yield* provision(sandbox).pipe(Effect.flip);
+      assert.include(error.message, "require a supported lockfile");
       assert.isFalse(
-        observed.some((c) =>
+        (yield* Ref.get(calls)).some((c) =>
           ["npm", "pnpm", "yarn", "corepack"].includes(c.command)
         )
       );
-      assert.isTrue(
-        observed.some(
-          (c) =>
-            c.command === "git" &&
-            c.args[0] === "checkout" &&
-            c.args.includes("adw/T-1")
-        )
-      );
     })
+  );
+
+  it.effect(
+    "skips installation for dependency-free packages with no manager or lockfile",
+    () =>
+      Effect.gen(function* () {
+        const calls = yield* Ref.make<ExecCall[]>([]);
+        const sandbox = recordingSandbox(calls, {
+          packageJson: JSON.stringify({ name: "app" }),
+        });
+
+        yield* provision(sandbox, "T-1");
+
+        const observed = yield* Ref.get(calls);
+        assert.isFalse(
+          observed.some((c) =>
+            ["npm", "pnpm", "yarn", "corepack"].includes(c.command)
+          )
+        );
+        assert.isTrue(
+          observed.some(
+            (c) =>
+              c.command === "git" &&
+              c.args[0] === "checkout" &&
+              c.args.includes("adw/T-1")
+          )
+        );
+      })
   );
 
   it.effect(

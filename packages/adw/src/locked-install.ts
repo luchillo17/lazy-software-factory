@@ -58,6 +58,7 @@ export type LockedInstallResolve =
 /** Workspace signals gathered inside the sandbox (not controller paths). */
 export type WorkspaceInstallSignals = {
   readonly packageManagerField?: string;
+  readonly hasDependencies?: boolean;
   readonly hasPnpmLock: boolean;
   readonly hasNpmLock: boolean;
   readonly hasYarnLock: boolean;
@@ -159,7 +160,10 @@ const buildPlan = (
 
   switch (manager) {
     case SupportedPackageManager.Npm:
-      steps.push({ command: SupportedPackageManager.Npm, args: ["ci"] });
+      steps.push({
+        command: SupportedPackageManager.Npm,
+        args: ["ci", "--include=dev"],
+      });
       break;
     case SupportedPackageManager.Pnpm:
       steps.push({
@@ -239,6 +243,12 @@ export const resolveLockedInstall = (
 
   const found = lockfilesFound(signals);
   if (found.length === 0) {
+    if (signals.hasDependencies) {
+      return {
+        _tag: LockedInstallResolveTag.Reject,
+        message: "Dependencies require a supported lockfile before Build",
+      };
+    }
     return { _tag: LockedInstallResolveTag.Skip };
   }
   if (found.length > 1) {

@@ -67,8 +67,7 @@ ENV HOME=/home/adw \
   npm_config_cache=/workspace/.npm-cache \
   npm_config_store_dir=/home/adw/.cache/pnpm-store \
   XDG_CACHE_HOME=/home/adw/.cache \
-  NX_NATIVE_FILE_CACHE_DIRECTORY=/workspace/.nx/native-cache \
-  NODE_ENV=production
+  NX_NATIVE_FILE_CACHE_DIRECTORY=/workspace/.nx/native-cache
 
 # Import the same SDK entry as the worker. Windows build contexts may lose
 # executable bits on the two Linux helpers.

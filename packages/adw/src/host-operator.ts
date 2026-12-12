@@ -360,6 +360,7 @@ export function resolveHostOperatorAdwInput(
       const intake = yield* TicketIntake;
       const ready = yield* intake.loadReadyTicket(args.issueRef, {
         cwd: args.cwd,
+        repoUrl: args.repoUrl,
       });
       return {
         ticketId: ready.ticketId,

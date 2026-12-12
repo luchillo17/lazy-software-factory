@@ -52,6 +52,7 @@ import type {
   Sandbox,
   SandboxExecOptions,
 } from "./sandbox.ts";
+import { stopChild } from "./run-captured-process.ts";
 import { SandboxProvider } from "./sandbox-provider.ts";
 
 const dockerEnforceableLimits = new Set([
@@ -322,7 +323,7 @@ export const makeDockerSandboxProviderLayer = (config: DockerSandboxOptions) =>
               },
               user: config.user,
               env: {
-                ADW_SANDBOX_ISOLATION: "container",
+                ADW_SANDBOX_ISOLATION: AdwWorkerIsolation.Container,
                 ADW_HOST_SKILL_PACK_ROOT: "/opt/factory/host-skill-pack",
                 HOME: "/home/adw",
                 npm_config_cache: `${DOCKER_WORKSPACE_PATH}/.npm-cache`,
@@ -349,31 +350,13 @@ export const makeDockerSandboxProviderLayer = (config: DockerSandboxOptions) =>
 
             const children = new Set<ChildProcessHandle>();
             const cleanup = yield* Effect.cached(
-              Effect.uninterruptibleMask((restore) =>
+              Effect.uninterruptible(
                 Effect.gen(function* () {
-                  const pending = [...children];
-                  for (const handle of pending) {
-                    yield* handle
-                      .kill({ killSignal: "SIGTERM" })
-                      .pipe(Effect.catch(() => Effect.void));
-                  }
-                  yield* restore(
-                    Effect.forEach(
-                      pending,
-                      (handle) =>
-                        handle.exitCode.pipe(
-                          Effect.asVoid,
-                          Effect.timeout("5 seconds"),
-                          Effect.catchTag("TimeoutError", () =>
-                            handle
-                              .kill({ killSignal: "SIGKILL" })
-                              .pipe(Effect.catch(() => Effect.void))
-                          ),
-                          Effect.catch(() => Effect.void)
-                        ),
-                      { concurrency: "unbounded" }
-                    )
-                  ).pipe(Effect.exit);
+                  yield* Effect.forEach(
+                    [...children],
+                    (handle) => stopChild(handle, config.terminateGrace),
+                    { concurrency: "unbounded", discard: true }
+                  );
                   children.clear();
                   yield* releaseResources({
                     id,
@@ -518,7 +501,7 @@ export const makeDockerSandboxProviderLayer = (config: DockerSandboxOptions) =>
                 }
                 workerRan = true;
 
-                const secretFreeRequest: AdwWorkerRequest = {
+                const workspaceRequest: AdwWorkerRequest = {
                   ...request,
                   cwd: DOCKER_WORKSPACE_PATH,
                 };
@@ -547,7 +530,7 @@ export const makeDockerSandboxProviderLayer = (config: DockerSandboxOptions) =>
 
                 return yield* runWorkerProtocolProcess({
                   launch,
-                  request: secretFreeRequest,
+                  request: workspaceRequest,
                   terminateGrace: config.terminateGrace,
                   onProgress: workerOptions.onProgress,
                   onSpawn: (handle) => {

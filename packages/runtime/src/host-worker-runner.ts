@@ -16,7 +16,11 @@ import type { PlatformError } from "effect/PlatformError";
 import { ChildProcess } from "effect/process";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import { SandboxWorkerError } from "./errors.ts";
-import { NodeChildProcessLive } from "./run-captured-process.ts";
+import {
+  NodeChildProcessLive,
+  terminationOptions,
+  stopChild,
+} from "./run-captured-process.ts";
 
 export interface WorkerProcessLaunch {
   readonly command: string;
@@ -97,6 +101,7 @@ export const runWorkerProtocolProcess = (
         options.launch.command,
         [...options.launch.args],
         {
+          ...terminationOptions(options.terminateGrace),
           cwd: options.cwd,
           env: options.env ? { ...options.env } : undefined,
           extendEnv: options.env !== undefined,
@@ -200,30 +205,7 @@ export const runWorkerProtocolProcess = (
 
       yield* consumeStdout.pipe(
         Effect.mapError(toWorkerError),
-        Effect.onInterrupt(() =>
-          Effect.gen(function* () {
-            yield* handle
-              .kill({ killSignal: "SIGTERM" })
-              .pipe(Effect.catch(() => Effect.void));
-            yield* handle.exitCode.pipe(
-              Effect.asVoid,
-              Effect.timeout(options.terminateGrace ?? "5 seconds"),
-              Effect.catchTag("TimeoutError", () =>
-                Effect.gen(function* () {
-                  yield* handle
-                    .kill({ killSignal: "SIGKILL" })
-                    .pipe(Effect.catch(() => Effect.void));
-                  yield* handle.exitCode.pipe(
-                    Effect.asVoid,
-                    Effect.timeout("2 seconds"),
-                    Effect.catchTag("TimeoutError", () => Effect.void)
-                  );
-                })
-              ),
-              Effect.catch(() => Effect.void)
-            );
-          })
-        )
+        Effect.onInterrupt(() => stopChild(handle, options.terminateGrace))
       );
 
       const exitCode = Number(yield* Fiber.join(exitFiber));

@@ -9,7 +9,7 @@ This runbook uses **TicketIntake** (GitHub Issue ref). **Role skill binding** is
 ## Prerequisites
 
 - Node 24 LTS recommended for the Factory. Use the **target** tree's package manager (npm, pnpm, or Yarn) as specified by its `packageManager` field or lockfile.
-- Install at the **Factory** repo root: `pnpm install` (needed even when the sandbox is a sibling tree — Host loads packages from this checkout). WorkspaceProvision then runs the target’s own locked install inside the sandbox cwd (not an Nx requirement on the target).
+- Install at the **Factory** repo root: `pnpm install` (needed even when the sandbox is a sibling tree — Host loads packages from this checkout). WorkspaceProvision then runs the target’s own locked install inside the sandbox cwd (not an Nx requirement on the target). npm uses `npm ci --include=dev` so build and test tools are installed. A project declaring dependencies or workspaces needs a supported lockfile. A dependency-free project without a manager or lockfile skips installation.
 - Copy [`.env.example`](../.env.example) to gitignored `.env` on the **sandbox cwd** (Factory clone for self-build; target tree for foreign cwd) and fill **`CURSOR_API_KEY`** + **`GH_TOKEN`** (Issues, Contents, Pull requests — comments on the example). Shell env already set wins over dotenv.
 - `gh` on `PATH` (TicketIntake and Ship call it; `GH_TOKEN` is the forge credential)
 - An **open** Issue on the **target** repo with label **`ready-for-agent`**

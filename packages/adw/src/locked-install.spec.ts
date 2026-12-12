@@ -20,7 +20,7 @@ describe("resolveLockedInstall", () => {
       if (resolved._tag === LockedInstallResolveTag.Install) {
         assert.strictEqual(resolved.plan.manager, SupportedPackageManager.Npm);
         assert.deepStrictEqual(resolved.plan.steps, [
-          { command: "npm", args: ["ci"] },
+          { command: "npm", args: ["ci", "--include=dev"] },
         ]);
       }
     })

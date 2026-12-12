@@ -9,7 +9,11 @@ import { Effect, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import type { WorkerProcessLaunch } from "./host-worker-runner.ts";
 import { SandboxWorkerError } from "./errors.ts";
-import { NodeChildProcessLive } from "./run-captured-process.ts";
+import {
+  NodeChildProcessLive,
+  terminationOptions,
+  stopChild,
+} from "./run-captured-process.ts";
 
 const textEncoder = new TextEncoder();
 
@@ -26,7 +30,7 @@ export const runDockerWorkerHandshake = (options: {
       const handle = yield* ChildProcess.make(
         options.launch.command,
         [...options.launch.args],
-        { stdin: "pipe" }
+        { stdin: "pipe", ...terminationOptions(options.terminateGrace) }
       ).pipe(
         Effect.mapError(
           (cause) =>
@@ -94,9 +98,7 @@ export const runDockerWorkerHandshake = (options: {
         )
       );
 
-      yield* handle
-        .kill({ killSignal: "SIGTERM" })
-        .pipe(Effect.catch(() => Effect.void));
+      yield* stopChild(handle, options.terminateGrace);
 
       if (!ok) {
         return yield* new SandboxWorkerError({

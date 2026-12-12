@@ -87,6 +87,29 @@ export const GitHubTicketIntake = Layer.effect(
             return yield* new TicketIntakeError({ message: parsed.error });
           }
 
+          // A numeric issue belongs to the target remote, even when gh
+          // runs from a different checkout on the operator's machine.
+          const target = options?.repoUrl
+            ?.trim()
+            .match(
+              /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i
+            )?.[1];
+          if (options?.repoUrl && !target) {
+            return yield* new TicketIntakeError({
+              message:
+                "Issue intake requires a GitHub repository URL. Use --ticket and --prompt for other remotes.",
+            });
+          }
+          if (
+            parsed.repo &&
+            target &&
+            parsed.repo.toLowerCase() !== target.toLowerCase()
+          ) {
+            return yield* new TicketIntakeError({
+              message: "Issue URL and target repository do not match",
+            });
+          }
+          const repo = target ?? parsed.repo;
           const args = [
             "issue",
             "view",
@@ -94,8 +117,8 @@ export const GitHubTicketIntake = Layer.effect(
             "--json",
             "number,title,body,labels",
           ];
-          if (parsed.repo) {
-            args.push("-R", parsed.repo);
+          if (repo) {
+            args.push("-R", repo);
           }
 
           const viewed = yield* cli

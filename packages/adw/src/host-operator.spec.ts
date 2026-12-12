@@ -94,11 +94,16 @@ describe("host operator entry", () => {
         const fakeIntake = Layer.succeed(
           TicketIntake,
           TicketIntake.of({
-            loadReadyTicket: (ref) =>
-              Effect.succeed({
+            loadReadyTicket: (ref, options) => {
+              assert.strictEqual(
+                options?.repoUrl,
+                "https://example.test/r.git"
+              );
+              return Effect.succeed({
                 ticketId: ref,
-                prompt: `# Issue ${ref}\n\nbody`,
-              }),
+                prompt: "# Issue " + ref + "\n\nbody",
+              });
+            },
           })
         );
 

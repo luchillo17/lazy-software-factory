@@ -69,10 +69,10 @@ const workerCapabilities: AdwWorkerEffectiveCapabilities = {
   ],
   maxConcurrentLeases: 1,
   isolation:
-    process.env["ADW_SANDBOX_ISOLATION"] === "container"
+    process.env["ADW_SANDBOX_ISOLATION"] === AdwWorkerIsolation.Container
       ? AdwWorkerIsolation.Container
       : AdwWorkerIsolation.Host,
-  ...(process.env["ADW_SANDBOX_ISOLATION"] === "container"
+  ...(process.env["ADW_SANDBOX_ISOLATION"] === AdwWorkerIsolation.Container
     ? {
         retainedWorkspaces: AdwWorkerSupportLevel.Unsupported,
         diskQuota: AdwWorkerSupportLevel.Unsupported,

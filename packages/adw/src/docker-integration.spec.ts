@@ -13,6 +13,8 @@ import {
   AdwWorkerAdwStatus,
   AdwWorkerCapability,
   AdwWorkerFrameKind,
+  AdwWorkerProgressKind,
+  AdwWorkerStep,
   AdwWorkerIsolation,
   AdwWorkerProtocolVersion,
   AdwWorkerSupportLevel,
@@ -25,7 +27,7 @@ import {
   requireDockerOk,
   SandboxProvider,
 } from "@lazy-software-factory/runtime";
-import { Effect, Fiber, Layer } from "effect";
+import { Deferred, Effect, Fiber, Layer } from "effect";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -357,7 +359,18 @@ describe("Docker real-container Minimal ADW", () => {
     () =>
       Effect.gen(function* () {
         // Hang after handshake so cancel exercises SIGTERM→SIGKILL + release.
-        const hangWorker = stubWorkerSource("setTimeout(()=>{},6e4)");
+        const started = yield* Deferred.make<void>();
+        const progress = {
+          protocolVersion: AdwWorkerProtocolVersion.V1,
+          kind: AdwWorkerFrameKind.Progress,
+          event: {
+            kind: AdwWorkerProgressKind.StepEnter,
+            step: AdwWorkerStep.Provision,
+          },
+        };
+        const hangWorker = stubWorkerSource(
+          "write(" + JSON.stringify(progress) + ");setTimeout(()=>{},6e4)"
+        );
         const layer = dockerSandboxProviderLayer({
           image,
           maxConcurrentLeases: 1,
@@ -366,46 +379,50 @@ describe("Docker real-container Minimal ADW", () => {
           workerArgs: ["-e", hangWorker],
         });
 
-        const fiber = yield* Effect.forkChild(
-          Effect.scoped(
+        yield* Effect.gen(function* () {
+          const provider = yield* SandboxProvider;
+          const fiber = yield* Effect.forkChild(
+            Effect.scoped(
+              Effect.gen(function* () {
+                const lease = yield* provider.acquire({
+                  requirements: {
+                    hard: [AdwWorkerCapability.WorkspaceExec],
+                  },
+                });
+                return yield* lease.runWorker(
+                  {
+                    protocolVersion: AdwWorkerProtocolVersion.V1,
+                    ticketId: "85-cancel",
+                    prompt: "hang",
+                    cwd: DOCKER_WORKSPACE_PATH,
+                  },
+                  {
+                    onProgress: () =>
+                      Deferred.succeed(started, undefined).pipe(Effect.asVoid),
+                  }
+                );
+              })
+            )
+          );
+
+          yield* Deferred.await(started).pipe(Effect.timeout("30 seconds"));
+          yield* Fiber.interrupt(fiber);
+          yield* Fiber.await(fiber);
+
+          // Capacity slot free again (maxConcurrentLeases: 1).
+          yield* Effect.scoped(
             Effect.gen(function* () {
-              const provider = yield* SandboxProvider;
-              const lease = yield* provider.acquire({
+              const again = yield* provider.acquire({
                 requirements: {
                   hard: [AdwWorkerCapability.WorkspaceExec],
                 },
               });
-              return yield* lease.runWorker(
-                {
-                  protocolVersion: AdwWorkerProtocolVersion.V1,
-                  ticketId: "85-cancel",
-                  prompt: "hang",
-                  cwd: DOCKER_WORKSPACE_PATH,
-                },
-                { onProgress: () => Effect.void }
-              );
+              assert.isString(again.id);
             })
-          ).pipe(Effect.provide(layer))
-        );
+          );
 
-        yield* Effect.sleep("800 millis");
-        yield* Fiber.interrupt(fiber);
-        yield* Fiber.await(fiber);
-
-        // Capacity slot free again (maxConcurrentLeases: 1).
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const provider = yield* SandboxProvider;
-            const again = yield* provider.acquire({
-              requirements: {
-                hard: [AdwWorkerCapability.WorkspaceExec],
-              },
-            });
-            assert.isString(again.id);
-          })
-        ).pipe(Effect.provide(layer));
-
-        yield* assertNoAdwLeaks();
+          yield* assertNoAdwLeaks();
+        }).pipe(Effect.provide(layer));
       }),
     { timeout: 300_000 }
   );

@@ -94,7 +94,7 @@ describe("Host SandboxProvider", () => {
               command: "node",
               argv: [
                 "-e",
-                `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 60_000)`,
+                `process.on("SIGTERM",()=>{});require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 60_000)`,
               ],
               timeoutMs: 1_500,
             })
@@ -124,7 +124,14 @@ describe("Host SandboxProvider", () => {
           );
         })
       );
-    }).pipe(Effect.provide(SandboxProvider.Host))
+    }).pipe(
+      Effect.provide(
+        SandboxProvider.host({
+          workerLaunch: { command: process.execPath, args: [] },
+          terminateGrace: "150 millis",
+        })
+      )
+    )
   );
 });
 

@@ -111,9 +111,12 @@ const fileExists = (
     `test -f ${relativePath}`
   ).pipe(Effect.map((r) => r.exitCode === 0));
 
-const readPackageManagerField = (
+const readInstallMetadata = (
   sandbox: Sandbox
-): Effect.Effect<string | undefined, ProvisionError> =>
+): Effect.Effect<
+  Pick<WorkspaceInstallSignals, "packageManagerField" | "hasDependencies">,
+  ProvisionError
+> =>
   Effect.gen(function* () {
     const cat = yield* execOrProvisionFail(
       sandbox,
@@ -122,7 +125,7 @@ const readPackageManagerField = (
       "read package.json"
     );
     if (cat.exitCode !== 0) {
-      return undefined;
+      return {};
     }
     const parsed = yield* Effect.try({
       try: () => JSON.parse(cat.stdout) as unknown,
@@ -132,14 +135,40 @@ const readPackageManagerField = (
         }),
     });
     if (
-      parsed !== null &&
-      typeof parsed === "object" &&
-      "packageManager" in parsed &&
-      typeof (parsed as { packageManager: unknown }).packageManager === "string"
+      parsed === null ||
+      typeof parsed !== "object" ||
+      Array.isArray(parsed)
     ) {
-      return (parsed as { packageManager: string }).packageManager;
+      return yield* new ProvisionError({
+        message: "Invalid package.json manifest",
+      });
     }
-    return undefined;
+    const manifest = parsed as Record<string, unknown>;
+    const manager = manifest["packageManager"];
+    if (
+      manager !== undefined &&
+      (typeof manager !== "string" || !manager.trim())
+    ) {
+      return yield* new ProvisionError({
+        message: "Invalid packageManager field",
+      });
+    }
+    return {
+      packageManagerField: manager,
+      hasDependencies: [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "workspaces",
+      ].some((key) => {
+        const value = manifest[key];
+        return (
+          value != null &&
+          (typeof value !== "object" || Object.keys(value).length > 0)
+        );
+      }),
+    };
   });
 
 const yarnLockLooksBerry = (
@@ -166,7 +195,8 @@ const gatherInstallSignals = (
   sandbox: Sandbox
 ): Effect.Effect<WorkspaceInstallSignals, ProvisionError> =>
   Effect.gen(function* () {
-    const packageManagerField = yield* readPackageManagerField(sandbox);
+    const metadata = yield* readInstallMetadata(sandbox);
+    const { packageManagerField } = metadata;
     const hasPnpmLock = yield* fileExists(sandbox, "pnpm-lock.yaml");
     const hasPackageLock = yield* fileExists(sandbox, "package-lock.json");
     const hasShrinkwrap = yield* fileExists(sandbox, "npm-shrinkwrap.json");
@@ -175,7 +205,7 @@ const gatherInstallSignals = (
     const hasBunLock = yield* fileExists(sandbox, "bun.lock");
 
     const signals: WorkspaceInstallSignals = {
-      packageManagerField,
+      ...metadata,
       hasPnpmLock,
       hasNpmLock: hasPackageLock || hasShrinkwrap,
       hasYarnLock,

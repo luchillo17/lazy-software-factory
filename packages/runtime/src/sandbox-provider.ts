@@ -20,7 +20,8 @@ import {
   runHostWorkerProcess,
   type HostWorkerLaunch,
 } from "./host-worker-runner.ts";
-import { runCapturedProcess } from "./run-captured-process.ts";
+import { fileURLToPath } from "node:url";
+import { runCapturedProcess, stopChild } from "./run-captured-process.ts";
 import {
   resolveEffectiveCapabilities,
   type BackendCapabilityProfile,
@@ -216,42 +217,20 @@ export class SandboxProvider extends Context.Service<
                 }
               };
 
-              const waitForHandleExitBounded = (handle: ChildProcessHandle) =>
-                handle.exitCode.pipe(
-                  Effect.asVoid,
-                  Effect.timeout("5 seconds"),
-                  Effect.catchTag("TimeoutError", () =>
-                    Effect.gen(function* () {
-                      yield* handle.kill({ killSignal: "SIGKILL" });
-                      yield* handle.exitCode.pipe(
-                        Effect.asVoid,
-                        Effect.timeout("2 seconds"),
-                        Effect.catchTag("TimeoutError", () => Effect.void)
-                      );
-                    })
-                  ),
-                  Effect.catch(() => Effect.void)
-                );
-
               const destroy = (): Effect.Effect<void> =>
                 Effect.suspend(() => {
                   if (!teardown) {
-                    teardown = Effect.uninterruptibleMask((restore) =>
-                      Effect.gen(function* () {
-                        destroyed = true;
-                        const pending = [...children];
-                        for (const handle of pending) {
-                          yield* handle
-                            .kill({ killSignal: "SIGTERM" })
-                            .pipe(Effect.catch(() => Effect.void));
-                        }
-                        yield* restore(
-                          Effect.forEach(pending, waitForHandleExitBounded, {
-                            concurrency: "unbounded",
-                          })
-                        );
-                        children.clear();
-                      }).pipe(Effect.ensuring(Effect.sync(releaseSlot)))
+                    teardown = Effect.gen(function* () {
+                      destroyed = true;
+                      yield* Effect.forEach(
+                        [...children],
+                        (handle) => stopChild(handle, config.terminateGrace),
+                        { concurrency: "unbounded", discard: true }
+                      );
+                      children.clear();
+                    }).pipe(
+                      Effect.ensuring(Effect.sync(releaseSlot)),
+                      Effect.uninterruptible
                     );
                   }
                   return teardown;
@@ -280,6 +259,7 @@ export class SandboxProvider extends Context.Service<
                         : env,
                       stdin: execOptions.stdin,
                       timeoutMs: execOptions.timeoutMs,
+                      terminateGrace: config.terminateGrace,
                       extendEnv: false,
                       onSpawn: (handle) => {
                         children.add(handle);
@@ -399,9 +379,12 @@ export class SandboxProvider extends Context.Service<
       command: process.execPath,
       args: [
         "--import",
-        "tsx",
+        new URL("../../../node_modules/tsx/dist/loader.mjs", import.meta.url)
+          .href,
         process.env["ADW_WORKER_MAIN"] ??
-          new URL("../../adw/src/adw-worker-main.ts", import.meta.url).pathname,
+          fileURLToPath(
+            new URL("../../adw/src/adw-worker-main.ts", import.meta.url)
+          ),
       ],
     },
   });

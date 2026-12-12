@@ -48,7 +48,7 @@ pnpm adw -- --sandbox docker --issue <n> --repo-url <git-url>
 
 - **`--repo-url` / `ADW_REPO_URL`** — required. Worker clones into the opaque workspace (`/workspace`).
 - **`--starting-ref`** — optional branch or commit after clone; omit to use the remote default tip.
-- TicketIntake still runs on the **operator** host (`--issue`); the sandbox never sees operator cwd.
+- The operator resolves `--issue` against the GitHub repository identified by `--repo-url` (HTTPS or SSH). An issue URL must name that same repository. For other remotes, supply `--ticket` and `--prompt`.
 
 ## Credentials
 
