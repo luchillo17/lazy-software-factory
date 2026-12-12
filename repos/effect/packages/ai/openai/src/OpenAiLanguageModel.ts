@@ -6,41 +6,38 @@
  * non-streaming or streaming response results back into Effect AI response
  * content and metadata.
  *
+ * @stability unstable
  * @since 4.0.0
  */
+import * as AiError from "effect/ai/AiError"
+import * as IdGenerator from "effect/ai/IdGenerator"
+import * as LanguageModel from "effect/ai/LanguageModel"
+import * as AiModel from "effect/ai/Model"
+import { toCodecOpenAI } from "effect/ai/OpenAiStructuredOutput"
+import type * as Prompt from "effect/ai/Prompt"
+import type * as Response from "effect/ai/Response"
+import * as Tool from "effect/ai/Tool"
 import * as Context from "effect/Context"
 import * as DateTime from "effect/DateTime"
 import * as Effect from "effect/Effect"
-import * as Encoding from "effect/Encoding"
+import * as Base64 from "effect/encoding/Base64"
 import { dual } from "effect/Function"
+import type * as HttpClientResponse from "effect/http/HttpClientResponse"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
 import * as Redactable from "effect/Redactable"
 import * as Schema from "effect/Schema"
 import * as AST from "effect/SchemaAST"
-import * as SchemaIssue from "effect/SchemaIssue"
 import * as Stream from "effect/Stream"
 import type { Span } from "effect/Tracer"
 import type { DeepMutable, Mutable, Simplify } from "effect/Types"
-import * as AiError from "effect/unstable/ai/AiError"
-import * as IdGenerator from "effect/unstable/ai/IdGenerator"
-import * as LanguageModel from "effect/unstable/ai/LanguageModel"
-import * as AiModel from "effect/unstable/ai/Model"
-import { toCodecOpenAI } from "effect/unstable/ai/OpenAiStructuredOutput"
-import type * as Prompt from "effect/unstable/ai/Prompt"
-import type * as Response from "effect/unstable/ai/Response"
-import * as Tool from "effect/unstable/ai/Tool"
-import type * as HttpClientRequest from "effect/unstable/http/HttpClientRequest"
-import type * as HttpClientResponse from "effect/unstable/http/HttpClientResponse"
 import * as Generated from "./Generated.ts"
 import * as InternalUtilities from "./internal/utilities.ts"
-import { OpenAiClient } from "./OpenAiClient.ts"
+import { OpenAiClient, OpenAiSocket } from "./OpenAiClient.ts"
 import type * as OpenAiSchema from "./OpenAiSchema.ts"
 import { addGenAIAnnotations } from "./OpenAiTelemetry.ts"
 import type * as OpenAiTool from "./OpenAiTool.ts"
-
-const formatIssue = SchemaIssue.makeFormatterDefault()
 
 const ResponseModelIds = Generated.ModelIdsResponses.members[1]
 const SharedModelIds = Generated.ModelIdsShared.members[1]
@@ -48,6 +45,7 @@ const SharedModelIds = Generated.ModelIdsShared.members[1]
 /**
  * OpenAI model identifiers supported by the Responses API language model.
  *
+ * @stability unstable
  * @category models
  * @since 4.0.0
  */
@@ -57,6 +55,8 @@ export type Model = typeof ResponseModelIds.Encoded | typeof SharedModelIds.Enco
  * Image detail level for vision requests.
  */
 type ImageDetail = "auto" | "low" | "high"
+
+type PromptCacheBreakpoint = { readonly mode: "explicit" }
 
 // =============================================================================
 // Configuration
@@ -75,8 +75,11 @@ type ImageDetail = "auto" | "low" | "high"
  * Config values are merged with the config object passed to `model`, `make`, or
  * `layer`, with scoped context values taking precedence.
  *
+ * Explicit `include` values are merged with automatic entries without duplicates.
+ *
  * @see {@link withConfigOverride} for scoping language model request overrides
  *
+ * @stability unstable
  * @category services
  * @since 4.0.0
  */
@@ -118,6 +121,29 @@ export class Config extends Context.Service<
        * Defaults to `true`.
        */
       readonly strictJsonSchema?: boolean | undefined
+      /**
+       * Whether stored response items should be sent as item references.
+       *
+       * Set to `false` for OpenAI-compatible providers that support response
+       * storage and `previous_response_id`, but require historical assistant
+       * content to be serialized inline.
+       *
+       * Defaults to `true` when `store` is `true`.
+       */
+      readonly useItemReferences?: boolean | undefined
+      /**
+       * Override reasoning model detection. Reasoning models use the `developer`
+       * role for system prompts and request `reasoning.encrypted_content` when
+       * item references are disabled or a WebSocket connection is used.
+       *
+       * Defaults to `true` except for `gpt-3*`, `gpt-4*`, `chatgpt-*`,
+       * `chat-latest`, and `gpt-<version>-chat*`. Fine-tuned `ft:` models follow
+       * their base model.
+       *
+       * Set to `false` for deployments that do not support these defaults.
+       * Explicit `include` values are still preserved.
+       */
+      readonly reasoningModel?: boolean | undefined
     }
   >
 >()("@effect/ai-openai/OpenAiLanguageModel/Config") {}
@@ -126,10 +152,33 @@ export class Config extends Context.Service<
 // Provider Options / Metadata
 // =============================================================================
 
-declare module "effect/unstable/ai/Prompt" {
+declare module "effect/ai/Prompt" {
+  /**
+   * OpenAI-specific options for system messages.
+   *
+   * @stability unstable
+   * @category models
+   * @since 4.0.0
+   */
+  export interface SystemMessageOptions extends ProviderOptions {
+    /**
+     * Provider-specific system message options for the OpenAI Responses API.
+     */
+    readonly openai?: {
+      /**
+       * Marks the system input text as the end of a reusable prompt prefix.
+       *
+       * Requires GPT-5.6 or later. OpenAI may reject requests that use this
+       * option with earlier models.
+       */
+      readonly promptCacheBreakpoint?: PromptCacheBreakpoint | null
+    } | null
+  }
+
   /**
    * OpenAI-specific options for file prompt parts.
    *
+   * @stability unstable
    * @category models
    * @since 4.0.0
    */
@@ -142,12 +191,20 @@ declare module "effect/unstable/ai/Prompt" {
        * The detail level of the image to be sent to the model. One of `high`, `low`, or `auto`. Defaults to `auto`.
        */
       readonly imageDetail?: ImageDetail | null
+      /**
+       * Marks the input image or file as the end of a reusable prompt prefix.
+       *
+       * Requires GPT-5.6 or later. OpenAI may reject requests that use this
+       * option with earlier models.
+       */
+      readonly promptCacheBreakpoint?: PromptCacheBreakpoint | null
     } | null
   }
 
   /**
    * OpenAI-specific options for reasoning prompt parts.
    *
+   * @stability unstable
    * @category models
    * @since 4.0.0
    */
@@ -161,9 +218,8 @@ declare module "effect/unstable/ai/Prompt" {
        */
       readonly itemId?: string | null
       /**
-       * The encrypted content of the reasoning item - populated when a response
-       * is generated with `reasoning.encrypted_content` in the `include`
-       * parameter.
+       * Encrypted reasoning returned by OpenAI for `store: false` or when
+       * `include` contains `reasoning.encrypted_content`.
        */
       readonly encryptedContent?: string | null
     } | null
@@ -172,6 +228,7 @@ declare module "effect/unstable/ai/Prompt" {
   /**
    * OpenAI-specific options for assistant tool-call prompt parts.
    *
+   * @stability unstable
    * @category models
    * @since 4.0.0
    */
@@ -198,6 +255,7 @@ declare module "effect/unstable/ai/Prompt" {
   /**
    * OpenAI-specific options for tool-result prompt parts.
    *
+   * @stability unstable
    * @category models
    * @since 4.0.0
    */
@@ -224,6 +282,7 @@ declare module "effect/unstable/ai/Prompt" {
   /**
    * OpenAI-specific options for text prompt parts.
    *
+   * @stability unstable
    * @category models
    * @since 4.0.0
    */
@@ -237,6 +296,10 @@ declare module "effect/unstable/ai/Prompt" {
        */
       readonly itemId?: string | null
       /**
+       * The model’s refusal explanation. Streamed explanations are separated by a blank line.
+       */
+      readonly refusal?: string | null
+      /**
        * The status of item.
        */
       readonly status?: typeof OpenAiSchema.MessageStatus.Encoded | null
@@ -244,14 +307,22 @@ declare module "effect/unstable/ai/Prompt" {
        * A list of annotations that apply to the output text.
        */
       readonly annotations?: ReadonlyArray<typeof OpenAiSchema.Annotation.Encoded> | null
+      /**
+       * Marks the input text as the end of a reusable prompt prefix.
+       *
+       * Requires GPT-5.6 or later. OpenAI may reject requests that use this
+       * option with earlier models.
+       */
+      readonly promptCacheBreakpoint?: PromptCacheBreakpoint | null
     } | null
   }
 }
 
-declare module "effect/unstable/ai/Response" {
+declare module "effect/ai/Response" {
   /**
    * OpenAI metadata attached to a complete text response part.
    *
+   * @stability unstable
    * @category models
    * @since 4.0.0
    */
@@ -284,6 +355,7 @@ declare module "effect/unstable/ai/Response" {
   /**
    * OpenAI metadata emitted when a streamed text part starts.
    *
+   * @stability unstable
    * @category models
    * @since 4.0.0
    */
@@ -302,6 +374,7 @@ declare module "effect/unstable/ai/Response" {
   /**
    * OpenAI metadata emitted when a streamed text part ends.
    *
+   * @stability unstable
    * @category models
    * @since 4.0.0
    */
@@ -315,6 +388,10 @@ declare module "effect/unstable/ai/Response" {
        */
       readonly itemId?: string | null
       /**
+       * Refusal explanations from the completed message, separated by a blank line.
+       */
+      readonly refusal?: string | null
+      /**
        * The annotations collected for the completed streamed text part.
        */
       readonly annotations?: ReadonlyArray<typeof OpenAiSchema.Annotation.Encoded> | null
@@ -324,6 +401,7 @@ declare module "effect/unstable/ai/Response" {
   /**
    * OpenAI metadata attached to a complete reasoning response part.
    *
+   * @stability unstable
    * @category models
    * @since 4.0.0
    */
@@ -346,6 +424,7 @@ declare module "effect/unstable/ai/Response" {
   /**
    * OpenAI metadata emitted when a streamed reasoning part starts.
    *
+   * @stability unstable
    * @category models
    * @since 4.0.0
    */
@@ -368,6 +447,7 @@ declare module "effect/unstable/ai/Response" {
   /**
    * OpenAI metadata emitted for a streamed reasoning delta.
    *
+   * @stability unstable
    * @category models
    * @since 4.0.0
    */
@@ -386,6 +466,7 @@ declare module "effect/unstable/ai/Response" {
   /**
    * OpenAI metadata emitted when a streamed reasoning part ends.
    *
+   * @stability unstable
    * @category models
    * @since 4.0.0
    */
@@ -408,6 +489,7 @@ declare module "effect/unstable/ai/Response" {
   /**
    * OpenAI metadata attached to tool-call response parts.
    *
+   * @stability unstable
    * @category models
    * @since 4.0.0
    */
@@ -426,6 +508,7 @@ declare module "effect/unstable/ai/Response" {
   /**
    * OpenAI metadata attached to document source citations.
    *
+   * @stability unstable
    * @category models
    * @since 4.0.0
    */
@@ -482,6 +565,7 @@ declare module "effect/unstable/ai/Response" {
   /**
    * OpenAI metadata attached to URL source citations.
    *
+   * @stability unstable
    * @category models
    * @since 4.0.0
    */
@@ -508,6 +592,7 @@ declare module "effect/unstable/ai/Response" {
   /**
    * OpenAI metadata attached to finish response parts.
    *
+   * @stability unstable
    * @category models
    * @since 4.0.0
    */
@@ -519,7 +604,11 @@ declare module "effect/unstable/ai/Response" {
       /**
        * The service tier reported by OpenAI for the response.
        */
-      readonly serviceTier?: "default" | "auto" | "flex" | "scale" | "priority" | null
+      readonly serviceTier?: "default" | "auto" | "flex" | "scale" | "priority" | "ultrafast" | null
+      /**
+       * Prompt cache diagnostics for `prompt_cache_options.comparison_response_id`.
+       */
+      readonly promptCacheDiagnostics?: OpenAiSchema.PromptCacheDiagnostics
     } | null
   }
 }
@@ -540,6 +629,7 @@ declare module "effect/unstable/ai/Response" {
  * @see {@link layer} for creating a `LanguageModel.LanguageModel` layer directly
  * @see {@link make} for constructing the language model service effectfully
  *
+ * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
@@ -579,18 +669,19 @@ export const model = (
  * @see {@link layer} for providing the service as a `Layer`
  * @see {@link model} for creating a model descriptor for `Effect.provide`
  *
+ * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
 export const make = Effect.fnUntraced(function*({ model, config: providerConfig }: {
   readonly model: (string & {}) | Model
   readonly config?: Omit<typeof Config.Service, "model"> | undefined
-}): Effect.fn.Return<LanguageModel.Service, never, OpenAiClient> {
+}): Effect.fn.Return<LanguageModel.LanguageModel, never, OpenAiClient> {
   const client = yield* OpenAiClient
 
   const makeConfig = Effect.gen(function*() {
     const services = yield* Effect.context<never>()
-    return { model, ...providerConfig, ...services.mapUnsafe.get(Config.key) }
+    return { model, ...providerConfig, ...Context.getOrUndefined(services, Config) }
   })
 
   const makeRequest = Effect.fnUntraced(
@@ -599,12 +690,11 @@ export const make = Effect.fnUntraced(function*({ model, config: providerConfig 
       readonly options: LanguageModel.ProviderOptions
       readonly toolNameMapper: Tool.NameMapper<Tools>
     }): Effect.fn.Return<typeof OpenAiSchema.CreateResponse.Encoded, AiError.AiError> {
-      const include = new Set<typeof OpenAiSchema.IncludeEnum.Encoded>()
-      const capabilities = getModelCapabilities(config.model as string)
+      const include = new Set<typeof OpenAiSchema.IncludeEnum.Encoded>(config.include)
       const messages = yield* prepareMessages({
         config,
         options,
-        capabilities,
+        isReasoningModel: resolveReasoningModel(config),
         include,
         toolNameMapper
       })
@@ -617,15 +707,20 @@ export const make = Effect.fnUntraced(function*({ model, config: providerConfig 
         config,
         options
       })
-      const { fileIdPrefixes: _fip, strictJsonSchema: _sjs, ...apiConfig } = config
+      const {
+        fileIdPrefixes: _fip,
+        strictJsonSchema: _sjs,
+        useItemReferences: _uir,
+        reasoningModel: _rm,
+        ...apiConfig
+      } = config
       const request: Mutable<typeof OpenAiSchema.CreateResponse.Encoded> = {
         ...apiConfig,
         input: messages,
         include: include.size > 0 ? Array.from(include) : undefined,
-        text: {
-          verbosity: config.text?.verbosity ?? undefined,
-          format: responseFormat
-        }
+        text: responseFormat !== undefined || config.text?.verbosity !== undefined
+          ? { verbosity: config.text?.verbosity, format: responseFormat }
+          : undefined
       }
       if (tools) request.tools = tools
       if (toolChoice) request.tool_choice = toolChoice
@@ -645,6 +740,7 @@ export const make = Effect.fnUntraced(function*({ model, config: providerConfig 
         const [rawResponse, response] = yield* client.createResponse(request)
         annotateResponse(options.span, rawResponse)
         return yield* makeResponse({
+          config,
           options,
           rawResponse,
           response,
@@ -699,6 +795,7 @@ export const make = Effect.fnUntraced(function*({ model, config: providerConfig 
  * @see {@link model} for creating a model descriptor for `Effect.provide`
  * @see {@link withConfigOverride} for scoped request configuration overrides
  *
+ * @stability unstable
  * @category layers
  * @since 4.0.0
  */
@@ -726,6 +823,7 @@ export const layer = (options: {
  *
  * @see {@link Config} for the scoped configuration service consumed by this function
  *
+ * @stability unstable
  * @category configuration
  * @since 4.0.0
  */
@@ -751,31 +849,27 @@ export const withConfigOverride: {
 // Prompt Conversion
 // =============================================================================
 
-const getSystemMessageMode = (model: string): "system" | "developer" =>
-  model.startsWith("o") ||
-    model.startsWith("gpt-5") ||
-    model.startsWith("codex-") ||
-    model.startsWith("computer-use")
-    ? "developer"
-    : "system"
-
 const prepareMessages = Effect.fnUntraced(
   function*<Tools extends ReadonlyArray<Tool.Any>>({
     config,
     options,
-    capabilities,
+    isReasoningModel,
     include,
     toolNameMapper
   }: {
     readonly config: typeof Config.Service
     readonly options: LanguageModel.ProviderOptions
     readonly include: Set<typeof OpenAiSchema.IncludeEnum.Encoded>
-    readonly capabilities: ModelCapabilities
+    readonly isReasoningModel: boolean
     readonly toolNameMapper: Tool.NameMapper<Tools>
   }): Effect.fn.Return<ReadonlyArray<typeof OpenAiSchema.InputItem.Encoded>, AiError.AiError> {
     const processedApprovalIds = new Set<string>()
+    const websocketMode = Option.isSome(yield* Effect.serviceOption(OpenAiSocket))
 
     const hasConversation = Predicate.isNotNullish(config.conversation)
+    const useItemReferences = config.store === true &&
+      config.useItemReferences !== false &&
+      options.incrementalFallback !== true
 
     // Provider-Defined Tools
     const applyPatchTool = options.tools.find((tool): tool is ReturnType<typeof OpenAiTool.ApplyPatch> =>
@@ -801,7 +895,7 @@ const prepareMessages = Effect.fnUntraced(
     if (Predicate.isNotUndefined(config.top_logprobs)) {
       include.add("message.output_text.logprobs")
     }
-    if (config.store === false && capabilities.isReasoningModel) {
+    if ((websocketMode || !useItemReferences) && isReasoningModel) {
       include.add("reasoning.encrypted_content")
     }
     if (codeInterpreterTool) {
@@ -818,8 +912,12 @@ const prepareMessages = Effect.fnUntraced(
       switch (message.role) {
         case "system": {
           messages.push({
-            role: getSystemMessageMode(config.model as string),
-            content: [{ type: "input_text", text: message.content }]
+            role: isReasoningModel ? "developer" : "system",
+            content: [{
+              type: "input_text",
+              text: message.content,
+              ...getPromptCacheBreakpoint(message)
+            }]
           })
           break
         }
@@ -832,52 +930,17 @@ const prepareMessages = Effect.fnUntraced(
 
             switch (part.type) {
               case "text": {
-                content.push({ type: "input_text", text: part.text })
+                content.push({
+                  type: "input_text",
+                  text: part.text,
+                  ...getPromptCacheBreakpoint(part)
+                })
                 break
               }
 
               case "file": {
-                if (part.mediaType.startsWith("image/")) {
-                  const detail = getImageDetail(part)
-                  const mediaType = part.mediaType === "image/*" ? "image/jpeg" : part.mediaType
-
-                  if (typeof part.data === "string" && isFileId(part.data, config)) {
-                    content.push({ type: "input_image", file_id: part.data, detail })
-                  }
-
-                  if (part.data instanceof URL) {
-                    content.push({ type: "input_image", image_url: part.data.toString(), detail })
-                  }
-
-                  if (part.data instanceof Uint8Array) {
-                    const base64 = Encoding.encodeBase64(part.data)
-                    const imageUrl = `data:${mediaType};base64,${base64}`
-                    content.push({ type: "input_image", image_url: imageUrl, detail })
-                  }
-                } else if (part.mediaType === "application/pdf") {
-                  if (typeof part.data === "string" && isFileId(part.data, config)) {
-                    content.push({ type: "input_file", file_id: part.data })
-                  }
-
-                  if (part.data instanceof URL) {
-                    content.push({ type: "input_file", file_url: part.data.toString() })
-                  }
-
-                  if (part.data instanceof Uint8Array) {
-                    const base64 = Encoding.encodeBase64(part.data)
-                    const fileName = part.fileName ?? `part-${index}.pdf`
-                    const fileData = `data:application/pdf;base64,${base64}`
-                    content.push({ type: "input_file", filename: fileName, file_data: fileData })
-                  }
-                } else {
-                  return yield* AiError.make({
-                    module: "OpenAiLanguageModel",
-                    method: "prepareMessages",
-                    reason: new AiError.InvalidRequestError({
-                      description: `Detected unsupported media type for file: '${part.mediaType}'`
-                    })
-                  })
-                }
+                content.push(yield* prepareFilePart(part, index, config))
+                break
               }
             }
           }
@@ -891,6 +954,18 @@ const prepareMessages = Effect.fnUntraced(
           const reasoningMessages: Record<string, DeepMutable<typeof OpenAiSchema.ReasoningItem.Encoded>> = Object
             .create(null)
 
+          const providerExecutedParts = message.content.filter((part) =>
+            (part.type === "tool-call" || part.type === "tool-result") && part.providerExecuted
+          )
+          const unreplayableProviderItem = (name: string, id: string) =>
+            AiError.make({
+              module: "OpenAiLanguageModel",
+              method: "prepareMessages",
+              reason: new AiError.InvalidRequestError({
+                description: `Cannot replay provider-executed tool item '${name}' ('${id}') losslessly`
+              })
+            })
+
           for (const part of message.content) {
             switch (part.type) {
               case "text": {
@@ -902,7 +977,7 @@ const prepareMessages = Effect.fnUntraced(
                   break
                 }
 
-                if (config.store === true && Predicate.isNotNull(id)) {
+                if (useItemReferences && Predicate.isNotNull(id)) {
                   messages.push({ type: "item_reference", id })
                   break
                 }
@@ -934,7 +1009,7 @@ const prepareMessages = Effect.fnUntraced(
                 if (Predicate.isNotNull(id)) {
                   const message = reasoningMessages[id]
 
-                  if (config.store === true) {
+                  if (useItemReferences) {
                     // Use item references to refer to reasoning (single reference)
                     // when the first part is encountered
                     if (Predicate.isUndefined(message)) {
@@ -988,12 +1063,109 @@ const prepareMessages = Effect.fnUntraced(
                   break
                 }
 
-                if (config.store && Predicate.isNotNull(id)) {
+                const result = part.providerExecuted
+                  ? providerExecutedParts.find((candidate): candidate is Prompt.ToolResultPart =>
+                    candidate.type === "tool-result" && candidate.id === part.id && candidate.name === part.name
+                  )
+                  : undefined
+
+                // The paired result emits the single stored-item reference
+                if (useItemReferences && Predicate.isNotUndefined(result)) {
+                  break
+                }
+
+                if (useItemReferences && Predicate.isNotNull(id)) {
                   messages.push({ type: "item_reference", id })
                   break
                 }
 
                 if (part.providerExecuted) {
+                  if (
+                    config.store !== true && options.incrementalFallback !== true
+                  ) {
+                    break
+                  }
+                  if (Predicate.isUndefined(result)) {
+                    return yield* unreplayableProviderItem(part.name, part.id)
+                  }
+                  if (
+                    Predicate.hasProperty(result.result, "type") &&
+                    result.result.type === "execution-denied"
+                  ) {
+                    break
+                  }
+
+                  const itemId = getItemId(part) ?? getItemId(result) ?? part.id
+                  switch (part.name) {
+                    case "OpenAiWebSearch":
+                    case "OpenAiWebSearchPreview": {
+                      if (!Predicate.hasProperty(result.result, "status")) {
+                        return yield* unreplayableProviderItem(part.name, part.id)
+                      }
+                      messages.push({
+                        type: "web_search_call",
+                        id: itemId,
+                        ...(Predicate.hasProperty(result.result, "action")
+                          ? { action: result.result.action }
+                          : undefined),
+                        status: result.result.status as string
+                      })
+                      break
+                    }
+                    case "OpenAiCodeInterpreter": {
+                      if (
+                        !Predicate.hasProperty(part.params, "code") ||
+                        !Predicate.hasProperty(part.params, "container_id") ||
+                        !Predicate.hasProperty(result.result, "status") ||
+                        !Predicate.hasProperty(result.result, "outputs")
+                      ) {
+                        return yield* unreplayableProviderItem(part.name, part.id)
+                      }
+                      messages.push({
+                        type: "code_interpreter_call",
+                        id: itemId,
+                        code: part.params.code as string | null,
+                        container_id: part.params.container_id as string,
+                        status: result.result.status as any,
+                        outputs: result.result.outputs as any
+                      })
+                      break
+                    }
+                    case "OpenAiFileSearch": {
+                      if (
+                        !Predicate.hasProperty(result.result, "status") ||
+                        !Predicate.hasProperty(result.result, "queries") ||
+                        !Predicate.hasProperty(result.result, "results")
+                      ) {
+                        return yield* unreplayableProviderItem(part.name, part.id)
+                      }
+                      messages.push({
+                        type: "file_search_call",
+                        id: itemId,
+                        status: result.result.status as string,
+                        queries: result.result.queries as Array<string>,
+                        results: result.result.results
+                      })
+                      break
+                    }
+                    case "OpenAiImageGeneration": {
+                      if (!Predicate.hasProperty(result.result, "result")) {
+                        return yield* unreplayableProviderItem(part.name, part.id)
+                      }
+                      messages.push({
+                        type: "image_generation_call",
+                        id: itemId,
+                        result: result.result.result as string | null,
+                        status: (Predicate.hasProperty(result.result, "status")
+                          ? result.result.status
+                          : "completed") as any
+                      })
+                      break
+                    }
+                    default: {
+                      return yield* unreplayableProviderItem(part.name, part.id)
+                    }
+                  }
                   break
                 }
 
@@ -1007,7 +1179,6 @@ const prepareMessages = Effect.fnUntraced(
                         method: "prepareMessages",
                         reason: new AiError.ToolParameterValidationError({
                           toolName: "local_shell",
-                          toolParams: part.params as Schema.Json,
                           description: error.message
                         })
                       })
@@ -1033,7 +1204,6 @@ const prepareMessages = Effect.fnUntraced(
                         method: "prepareMessages",
                         reason: new AiError.ToolParameterValidationError({
                           toolName: "shell",
-                          toolParams: part.params as Schema.Json,
                           description: error.message
                         })
                       })
@@ -1078,9 +1248,19 @@ const prepareMessages = Effect.fnUntraced(
                   break
                 }
 
-                if (config.store === true) {
+                if (useItemReferences) {
                   const id = getItemId(part) ?? part.id
                   messages.push({ type: "item_reference", id })
+                } else if (
+                  part.providerExecuted &&
+                  (config.store === true || options.incrementalFallback === true)
+                ) {
+                  const call = providerExecutedParts.find((candidate) =>
+                    candidate.type === "tool-call" && candidate.id === part.id && candidate.name === part.name
+                  )
+                  if (Predicate.isUndefined(call)) {
+                    return yield* unreplayableProviderItem(part.name, part.id)
+                  }
                 }
               }
             }
@@ -1098,7 +1278,7 @@ const prepareMessages = Effect.fnUntraced(
 
               processedApprovalIds.add(part.approvalId)
 
-              if (config.store === true) {
+              if (useItemReferences) {
                 messages.push({ type: "item_reference", id: part.approvalId })
               }
 
@@ -1141,7 +1321,7 @@ const prepareMessages = Effect.fnUntraced(
                 id,
                 type: "shell_call_output",
                 call_id: part.id,
-                output: part.result as any,
+                output: getShellOutput(part),
                 ...(Predicate.isNotNull(status) ? { status } : {})
               })
               continue
@@ -1152,7 +1332,7 @@ const prepareMessages = Effect.fnUntraced(
                 id,
                 type: "local_shell_call_output",
                 call_id: part.id,
-                output: part.result as any,
+                output: getShellOutput(part),
                 ...(Predicate.isNotNull(status) ? { status } : {})
               })
               continue
@@ -1161,7 +1341,9 @@ const prepareMessages = Effect.fnUntraced(
             messages.push({
               type: "function_call_output",
               call_id: part.id,
-              output: JSON.stringify(part.result),
+              output: Predicate.isUndefined(part.modelOutput)
+                ? typeof part.result === "string" ? part.result : JSON.stringify(part.result)
+                : yield* prepareToolResultOutput(part.modelOutput, config),
               ...(Predicate.isNotNull(status) ? { status } : {})
             })
           }
@@ -1178,16 +1360,6 @@ const prepareMessages = Effect.fnUntraced(
 // =============================================================================
 // HTTP Details
 // =============================================================================
-
-const buildHttpRequestDetails = (
-  request: HttpClientRequest.HttpClientRequest
-): typeof Response.HttpRequestDetails.Type => ({
-  method: request.method,
-  url: request.url,
-  urlParams: Array.from(request.urlParams),
-  hash: Option.getOrUndefined(request.hash),
-  headers: Redactable.redact(request.headers) as Record<string, string>
-})
 
 const buildHttpResponseDetails = (
   response: HttpClientResponse.HttpClientResponse
@@ -1253,11 +1425,13 @@ const isKnownResponseStreamEvent = (
 
 const makeResponse = Effect.fnUntraced(
   function*<Tools extends ReadonlyArray<Tool.Any>>({
+    config,
     options,
     rawResponse,
     response,
     toolNameMapper
   }: {
+    readonly config: typeof Config.Service
     readonly options: LanguageModel.ProviderOptions
     readonly rawResponse: OpenAiSchema.Response
     readonly response: HttpClientResponse.HttpClientResponse
@@ -1285,8 +1459,7 @@ const makeResponse = Effect.fnUntraced(
       type: "response-metadata",
       id: rawResponse.id,
       modelId: rawResponse.model as string,
-      timestamp: DateTime.formatIso(DateTime.fromDateUnsafe(createdAt)),
-      request: buildHttpRequestDetails(response.request)
+      timestamp: DateTime.formatIso(DateTime.fromDateUnsafe(createdAt))
     })
 
     for (const part of rawResponse.output) {
@@ -1305,19 +1478,20 @@ const makeResponse = Effect.fnUntraced(
 
         case "code_interpreter_call": {
           const toolName = toolNameMapper.getCustomName("code_interpreter")
+          const status = part.status ?? "completed"
           parts.push({
             type: "tool-call",
             id: part.id,
             name: toolName,
-            params: { code: part.code, container_id: part.container_id },
+            params: { code: part.code ?? null, container_id: part.container_id },
             providerExecuted: true
           })
           parts.push({
             type: "tool-result",
             id: part.id,
             name: toolName,
-            isFailure: false,
-            result: { outputs: part.outputs },
+            isFailure: status !== "completed",
+            result: { status, outputs: part.outputs ?? null },
             providerExecuted: true
           })
           break
@@ -1336,7 +1510,7 @@ const makeResponse = Effect.fnUntraced(
             type: "tool-result",
             id: part.id,
             name: toolName,
-            isFailure: false,
+            isFailure: part.status !== "completed",
             result: {
               status: part.status,
               queries: part.queries,
@@ -1360,13 +1534,12 @@ const makeResponse = Effect.fnUntraced(
                 method: "makeResponse",
                 reason: new AiError.ToolParameterValidationError({
                   toolName,
-                  toolParams: {},
                   description: `Faled to securely JSON parse tool parameters: ${cause}`
                 })
               })
           })
 
-          const params = yield* transformToolCallParams(options.tools, part.name, toolParams)
+          const params = yield* transformToolCallParams(config, options, part.name, toolParams)
 
           parts.push({
             type: "tool-call",
@@ -1380,6 +1553,7 @@ const makeResponse = Effect.fnUntraced(
 
         case "image_generation_call": {
           const toolName = toolNameMapper.getCustomName("image_generation")
+          const status = part.status ?? "completed"
           parts.push({
             type: "tool-call",
             id: part.id,
@@ -1391,8 +1565,11 @@ const makeResponse = Effect.fnUntraced(
             type: "tool-result",
             id: part.id,
             name: toolName,
-            isFailure: false,
-            result: { result: part.result }
+            isFailure: status !== "completed",
+            result: status === "completed"
+              ? { result: part.result }
+              : { status, result: part.result },
+            providerExecuted: true
           })
           break
         }
@@ -1432,7 +1609,7 @@ const makeResponse = Effect.fnUntraced(
             type: "tool-result",
             id: toolId,
             name: toolName,
-            isFailure: false,
+            isFailure: Predicate.isNotNullish(part.error),
             providerExecuted: true,
             result: {
               type: "mcp_call",
@@ -1481,6 +1658,10 @@ const makeResponse = Effect.fnUntraced(
         }
 
         case "message": {
+          // Commentary text would be joined with the final answer and break JSON decoding
+          if (options.responseFormat.type === "json" && part.phase === "commentary") {
+            break
+          }
           for (const contentPart of part.content) {
             switch (contentPart.type) {
               case "output_text": {
@@ -1621,7 +1802,7 @@ const makeResponse = Effect.fnUntraced(
             type: "tool-call",
             id: part.id,
             name: toolName,
-            params: webSearchTool?.name === "OpenAiWebSearchPreview"
+            params: webSearchTool?.name === "OpenAiWebSearchPreview" || Predicate.isUndefined(part.action)
               ? {}
               : { action: part.action },
             providerExecuted: true
@@ -1630,8 +1811,11 @@ const makeResponse = Effect.fnUntraced(
             type: "tool-result",
             id: part.id,
             name: toolName,
-            isFailure: false,
-            result: { action: part.action, status: part.status },
+            isFailure: part.status !== "completed",
+            result: {
+              ...(Predicate.isUndefined(part.action) ? undefined : { action: part.action }),
+              status: part.status
+            },
             providerExecuted: true
           })
           break
@@ -1649,7 +1833,7 @@ const makeResponse = Effect.fnUntraced(
       reason: finishReason,
       usage: getUsage(rawResponse.usage),
       response: buildHttpResponseDetails(response),
-      ...toServiceTier(rawResponse.service_tier)
+      ...toFinishMetadata(rawResponse)
     })
 
     return parts
@@ -1675,6 +1859,7 @@ const makeStreamResponse = Effect.fnUntraced(
     IdGenerator.IdGenerator
   > {
     const idGenerator = yield* IdGenerator.IdGenerator
+    const websocketMode = Option.isSome(yield* Effect.serviceOption(OpenAiSocket))
 
     const approvalRequests = getApprovalRequestIdMapping(options.prompt)
     const streamApprovalRequests = new Map<string, string>()
@@ -1726,8 +1911,38 @@ const makeStreamResponse = Effect.fnUntraced(
       }
       readonly codeInterpreter?: {
         readonly containerId: string
+        hasCode: boolean
+        streamedCode: string
       }
     }> = {}
+
+    const finishCodeInterpreterCall = (
+      outputIndex: number,
+      code: string | null,
+      parts: Array<Response.StreamPartEncoded>
+    ) => {
+      const toolCall = activeToolCalls[outputIndex]
+      if (Predicate.isUndefined(toolCall?.codeInterpreter)) {
+        return
+      }
+      parts.push({
+        type: "tool-params-delta",
+        id: toolCall.id,
+        delta: toolCall.codeInterpreter.hasCode ? "\"}" : `${JSON.stringify(code)}}`
+      })
+      parts.push({ type: "tool-params-end", id: toolCall.id })
+      parts.push({
+        type: "tool-call",
+        id: toolCall.id,
+        name: toolCall.name,
+        params: {
+          code: toolCall.codeInterpreter.hasCode ? toolCall.codeInterpreter.streamedCode : code,
+          container_id: toolCall.codeInterpreter.containerId
+        },
+        providerExecuted: true
+      })
+      delete activeToolCalls[outputIndex]
+    }
 
     const webSearchTool = options.tools.find((tool) =>
       Tool.isProviderDefined(tool) &&
@@ -1750,8 +1965,7 @@ const makeStreamResponse = Effect.fnUntraced(
               type: "response-metadata",
               id: event.response.id,
               modelId: event.response.model,
-              timestamp: DateTime.formatIso(DateTime.fromDateUnsafe(createdAt)),
-              request: buildHttpRequestDetails(response.request)
+              timestamp: DateTime.formatIso(DateTime.fromDateUnsafe(createdAt))
             })
             break
           }
@@ -1771,7 +1985,7 @@ const makeStreamResponse = Effect.fnUntraced(
               ),
               usage: getUsage(event.response.usage),
               response: buildHttpResponseDetails(response),
-              ...toServiceTier(event.response.service_tier)
+              ...toFinishMetadata(event.response)
             })
             break
           }
@@ -1785,7 +1999,7 @@ const makeStreamResponse = Effect.fnUntraced(
               reason: "error",
               usage: getUsage(event.response.usage),
               response: buildHttpResponseDetails(response),
-              ...toServiceTier(event.response.service_tier)
+              ...toFinishMetadata(event.response)
             })
             break
           }
@@ -1840,7 +2054,7 @@ const makeStreamResponse = Effect.fnUntraced(
                 activeToolCalls[event.output_index] = {
                   id: event.item.id,
                   name: toolName,
-                  codeInterpreter: { containerId: event.item.container_id }
+                  codeInterpreter: { containerId: event.item.container_id, hasCode: false, streamedCode: "" }
                 }
                 parts.push({
                   type: "tool-params-start",
@@ -1851,7 +2065,7 @@ const makeStreamResponse = Effect.fnUntraced(
                 parts.push({
                   type: "tool-params-delta",
                   id: event.item.id,
-                  delta: `{"containerId":"${event.item.container_id}","code":"`
+                  delta: `{"container_id":${JSON.stringify(event.item.container_id)},"code":`
                 })
                 break
               }
@@ -1950,7 +2164,7 @@ const makeStreamResponse = Effect.fnUntraced(
               case "shell_call": {
                 const toolName = toolNameMapper.getCustomName("shell")
                 activeToolCalls[event.output_index] = {
-                  id: event.item.id ?? event.item.call_id,
+                  id: event.item.call_id,
                   name: toolName
                 }
                 break
@@ -2034,14 +2248,15 @@ const makeStreamResponse = Effect.fnUntraced(
               }
 
               case "code_interpreter_call": {
-                delete activeToolCalls[event.output_index]
+                finishCodeInterpreterCall(event.output_index, event.item.code ?? null, parts)
                 const toolName = toolNameMapper.getCustomName("code_interpreter")
+                const status = event.item.status ?? "completed"
                 parts.push({
                   type: "tool-result",
                   id: event.item.id,
                   name: toolName,
-                  isFailure: false,
-                  result: { outputs: event.item.outputs },
+                  isFailure: status !== "completed",
+                  result: { status, outputs: event.item.outputs ?? null },
                   providerExecuted: true
                 })
                 break
@@ -2074,15 +2289,16 @@ const makeStreamResponse = Effect.fnUntraced(
               case "file_search_call": {
                 delete activeToolCalls[event.output_index]
                 const toolName = toolNameMapper.getCustomName("file_search")
-                const results = Predicate.isNotNullish(event.item.results)
-                  ? { results: event.item.results }
-                  : undefined
                 parts.push({
                   type: "tool-result",
                   id: event.item.id,
                   name: toolName,
-                  isFailure: false,
-                  result: { ...results, status: event.item.status, queries: event.item.queries },
+                  isFailure: event.item.status !== "completed",
+                  result: {
+                    status: event.item.status,
+                    queries: event.item.queries,
+                    results: event.item.results ?? null
+                  },
                   providerExecuted: true
                 })
                 break
@@ -2109,13 +2325,12 @@ const makeStreamResponse = Effect.fnUntraced(
                       method: "makeStreamResponse",
                       reason: new AiError.ToolParameterValidationError({
                         toolName,
-                        toolParams: {},
                         description: `Failed securely JSON parse tool parameters: ${cause}`
                       })
                     })
                 })
 
-                const params = yield* transformToolCallParams(options.tools, toolName, toolParams)
+                const params = yield* transformToolCallParams(config, options, toolName, toolParams)
 
                 parts.push({
                   type: "tool-params-end",
@@ -2135,12 +2350,15 @@ const makeStreamResponse = Effect.fnUntraced(
 
               case "image_generation_call": {
                 const toolName = toolNameMapper.getCustomName("image_generation")
+                const status = event.item.status ?? "completed"
                 parts.push({
                   type: "tool-result",
                   id: event.item.id,
                   name: toolName,
-                  isFailure: false,
-                  result: { result: event.item.result },
+                  isFailure: status !== "completed",
+                  result: status === "completed"
+                    ? { result: event.item.result }
+                    : { status, result: event.item.result },
                   providerExecuted: true
                 })
                 break
@@ -2185,7 +2403,7 @@ const makeStreamResponse = Effect.fnUntraced(
                   type: "tool-result",
                   id: toolId,
                   name: toolName,
-                  isFailure: false,
+                  isFailure: Predicate.isNotNullish(event.item.error),
                   providerExecuted: true,
                   result: {
                     type: "mcp_call",
@@ -2231,13 +2449,22 @@ const makeStreamResponse = Effect.fnUntraced(
               }
 
               case "message": {
+                const refusals = event.item.content.filter((part) => part.type === "refusal")
                 const annotations = activeAnnotations.length > 0
                   ? { annotations: activeAnnotations.slice() }
                   : undefined
                 parts.push({
                   type: "text-end",
                   id: event.item.id,
-                  metadata: { openai: { ...annotations, ...makeItemIdMetadata(event.item.id) } }
+                  metadata: {
+                    openai: {
+                      ...annotations,
+                      ...makeItemIdMetadata(event.item.id),
+                      ...(refusals.length > 0
+                        ? { refusal: refusals.map((part) => part.refusal).join("\n\n") }
+                        : undefined)
+                    }
+                  }
                 })
                 break
               }
@@ -2267,7 +2494,7 @@ const makeStreamResponse = Effect.fnUntraced(
                 const toolName = toolNameMapper.getCustomName("shell")
                 parts.push({
                   type: "tool-call",
-                  id: event.item.id ?? event.item.call_id,
+                  id: event.item.call_id,
                   name: toolName,
                   params: { action: event.item.action },
                   metadata: { openai: makeItemIdMetadata(event.item.id) }
@@ -2285,7 +2512,7 @@ const makeStreamResponse = Effect.fnUntraced(
                     type: "tool-call",
                     id: event.item.id,
                     name: toolName,
-                    params: { action: event.item.action },
+                    params: Predicate.isUndefined(event.item.action) ? {} : { action: event.item.action },
                     providerExecuted: true
                   })
                 }
@@ -2293,8 +2520,11 @@ const makeStreamResponse = Effect.fnUntraced(
                   type: "tool-result",
                   id: event.item.id,
                   name: toolName,
-                  isFailure: false,
-                  result: { action: event.item.action, status: event.item.status },
+                  isFailure: event.item.status !== "completed",
+                  result: {
+                    ...(Predicate.isUndefined(event.item.action) ? undefined : { action: event.item.action }),
+                    status: event.item.status
+                  },
                   providerExecuted: true
                 })
                 break
@@ -2412,13 +2642,12 @@ const makeStreamResponse = Effect.fnUntraced(
                     method: "makeStreamResponse",
                     reason: new AiError.ToolParameterValidationError({
                       toolName: toolCall.name,
-                      toolParams: {},
                       description: `Failed securely JSON parse tool parameters: ${cause}`
                     })
                   })
               })
 
-              const params = yield* transformToolCallParams(options.tools, toolCall.name, toolParams)
+              const params = yield* transformToolCallParams(config, options, toolCall.name, toolParams)
 
               parts.push({
                 type: "tool-params-end",
@@ -2478,37 +2707,21 @@ const makeStreamResponse = Effect.fnUntraced(
 
           case "response.code_interpreter_call_code.delta": {
             const toolCall = activeToolCalls[event.output_index]
-            if (Predicate.isNotUndefined(toolCall)) {
+            if (Predicate.isNotUndefined(toolCall?.codeInterpreter)) {
               parts.push({
                 type: "tool-params-delta",
                 id: toolCall.id,
-                delta: InternalUtilities.escapeJSONDelta(event.delta)
+                delta: (toolCall.codeInterpreter.hasCode ? "" : "\"") +
+                  InternalUtilities.escapeJSONDelta(event.delta)
               })
+              toolCall.codeInterpreter.hasCode = true
+              toolCall.codeInterpreter.streamedCode += event.delta
             }
             break
           }
 
           case "response.code_interpreter_call_code.done": {
-            const toolCall = activeToolCalls[event.output_index]
-            if (Predicate.isNotUndefined(toolCall) && Predicate.isNotUndefined(toolCall.codeInterpreter)) {
-              const toolName = toolNameMapper.getCustomName("code_interpreter")
-              parts.push({
-                type: "tool-params-delta",
-                id: toolCall.id,
-                delta: "\"}"
-              })
-              parts.push({ type: "tool-params-end", id: toolCall.id })
-              parts.push({
-                type: "tool-call",
-                id: toolCall.id,
-                name: toolName,
-                params: {
-                  code: event.code,
-                  container_id: toolCall.codeInterpreter.containerId
-                },
-                providerExecuted: true
-              })
-            }
+            finishCodeInterpreterCall(event.output_index, event.code, parts)
             break
           }
 
@@ -2575,9 +2788,9 @@ const makeStreamResponse = Effect.fnUntraced(
 
           case "response.reasoning_summary_part.done": {
             const reasoningPart = getOrCreateReasoningPart(event.item_id)
-            // When OpenAI stores message data, we can immediately conclude the
-            // reasoning part given that we do not need the encrypted content
-            if (config.store === true) {
+            // HTTP requests using stored item references do not need encrypted
+            // content, so the reasoning part can be concluded immediately.
+            if (!websocketMode && config.store === true && config.useItemReferences !== false) {
               parts.push({
                 type: "reasoning-end",
                 id: `${event.item_id}:${event.summary_index}`,
@@ -2610,7 +2823,7 @@ const annotateRequest = (
   request: typeof OpenAiSchema.CreateResponse.Encoded
 ): void => {
   addGenAIAnnotations(span, {
-    system: "openai",
+    provider: { name: "openai" },
     operation: { name: "chat" },
     request: {
       model: request.model as string,
@@ -2620,7 +2833,6 @@ const annotateRequest = (
     },
     openai: {
       request: {
-        responseFormat: (request.text as any)?.format?.type,
         serviceTier: request.service_tier as string | undefined
       }
     }
@@ -2713,9 +2925,9 @@ const prepareTools = Effect.fnUntraced(function*<Tools extends ReadonlyArray<Too
   // Convert the tools in the toolkit to the provider-defined format
   for (const tool of allowedTools) {
     if (Tool.isUserDefined(tool) || Tool.isDynamic(tool)) {
-      const strict = Tool.getStrictMode(tool) ?? config.strictJsonSchema ?? true
+      const strict = getToolStrictMode(tool, config)
       const description = Tool.getDescription(tool)
-      const parameters = yield* tryToolJsonSchema(tool, "prepareTools")
+      const parameters = yield* tryToolJsonSchema(tool, strict, "prepareTools")
       tools.push({
         type: "function",
         name: tool.name,
@@ -2884,6 +3096,81 @@ const prepareTools = Effect.fnUntraced(function*<Tools extends ReadonlyArray<Too
   return { tools, toolChoice }
 })
 
+const prepareToolResultOutput = Effect.fnUntraced(function*(
+  modelOutput: ReadonlyArray<Prompt.ToolModelOutputPart>,
+  config: typeof Config.Service
+): Effect.fn.Return<string | Array<typeof OpenAiSchema.InputContent.Encoded>, AiError.AiError> {
+  if (modelOutput.length === 0) {
+    return ""
+  }
+  const output: Array<typeof OpenAiSchema.InputContent.Encoded> = []
+  for (let index = 0; index < modelOutput.length; index++) {
+    const part = modelOutput[index]
+    output.push(
+      part.type === "text"
+        ? { type: "input_text", text: part.text, ...getPromptCacheBreakpoint(part) }
+        : yield* prepareFilePart(part, index, config)
+    )
+  }
+  return output
+})
+
+const prepareFilePart = Effect.fnUntraced(function*(
+  part: Prompt.FilePart,
+  index: number,
+  config: typeof Config.Service
+): Effect.fn.Return<typeof OpenAiSchema.InputContent.Encoded, AiError.AiError> {
+  const promptCacheBreakpoint = getPromptCacheBreakpoint(part)
+
+  if (part.mediaType.startsWith("image/")) {
+    const detail = getImageDetail(part)
+    const mediaType = part.mediaType === "image/*" ? "image/jpeg" : part.mediaType
+
+    if (typeof part.data === "string" && isFileId(part.data, config)) {
+      return { type: "input_image", file_id: part.data, detail, ...promptCacheBreakpoint }
+    }
+
+    const imageUrl = part.data instanceof URL
+      ? part.data.toString()
+      : part.data instanceof Uint8Array
+      ? `data:${mediaType};base64,${Base64.encode(part.data)}`
+      : /^(data:|https?:\/\/)/i.test(part.data)
+      ? part.data
+      : `data:${mediaType};base64,${part.data}`
+    return { type: "input_image", image_url: imageUrl, detail, ...promptCacheBreakpoint }
+  }
+
+  if (part.mediaType === "application/pdf") {
+    if (typeof part.data === "string" && isFileId(part.data, config)) {
+      return { type: "input_file", file_id: part.data, ...promptCacheBreakpoint }
+    }
+
+    if (part.data instanceof URL || (typeof part.data === "string" && /^https?:\/\//i.test(part.data))) {
+      return { type: "input_file", file_url: part.data.toString(), ...promptCacheBreakpoint }
+    }
+
+    const fileData = part.data instanceof Uint8Array
+      ? `data:application/pdf;base64,${Base64.encode(part.data)}`
+      : /^data:/i.test(part.data)
+      ? part.data
+      : `data:application/pdf;base64,${part.data}`
+    return {
+      type: "input_file",
+      filename: part.fileName ?? `part-${index}.pdf`,
+      file_data: fileData,
+      ...promptCacheBreakpoint
+    }
+  }
+
+  return yield* AiError.make({
+    module: "OpenAiLanguageModel",
+    method: "prepareMessages",
+    reason: new AiError.InvalidRequestError({
+      description: `Detected unsupported media type for file: '${part.mediaType}'`
+    })
+  })
+})
+
 // =============================================================================
 // Utilities
 // =============================================================================
@@ -2907,8 +3194,17 @@ const getStatus = (
 const getEncryptedContent = (
   part: Prompt.ReasoningPart
 ): string | null => part.options.openai?.encryptedContent ?? null
+// Shell tool successes are `{ output }`; failure results are passed through unchanged
+const getShellOutput = (part: Prompt.ToolResultPart): any => part.isFailure ? part.result : (part.result as any).output
 
 const getImageDetail = (part: Prompt.FilePart): ImageDetail => part.options.openai?.imageDetail ?? "auto"
+
+const getPromptCacheBreakpoint = (
+  input: Prompt.SystemMessage | Prompt.TextPart | Prompt.FilePart
+) => {
+  const promptCacheBreakpoint = input.options.openai?.promptCacheBreakpoint
+  return Predicate.isNotNullish(promptCacheBreakpoint) ? { prompt_cache_breakpoint: promptCacheBreakpoint } : undefined
+}
 
 const makeItemIdMetadata = (itemId: string | undefined) => Predicate.isNotUndefined(itemId) ? { itemId } : {}
 
@@ -2936,16 +3232,27 @@ const tryJsonSchema = <S extends Schema.Constraint>(schema: S, method: string) =
     catch: (error) => unsupportedSchemaError(error, method)
   })
 
-const tryToolJsonSchema = <T extends Tool.Any>(tool: T, method: string) =>
+const toolParametersError = (tool: Tool.Any, error: unknown, method: string): AiError.AiError =>
+  unsupportedSchemaError(
+    `Tool "${tool.name}" parameters: ${error instanceof Error ? error.message : String(error)}. ` +
+      "For a tool without parameters, omit `parameters` or use `Tool.EmptyParams`",
+    method
+  )
+
+const getToolStrictMode = (tool: Tool.Any, config: typeof Config.Service): boolean =>
+  Tool.getStrictMode(tool) ?? config.strictJsonSchema ?? true
+
+const tryToolJsonSchema = <T extends Tool.Any>(tool: T, strict: boolean, method: string) =>
   Effect.try({
-    try: () => Tool.getJsonSchema(tool, { transformer: toCodecOpenAI }),
-    catch: (error) => unsupportedSchemaError(error, method)
+    try: () =>
+      Tool.getJsonSchema(tool, { transformer: strict ? toCodecOpenAI : LanguageModel.defaultCodecTransformer }),
+    catch: (error) => toolParametersError(tool, error, method)
   })
 
 const prepareResponseFormat = Effect.fnUntraced(function*({ config, options }: {
   readonly config: typeof Config.Service
   readonly options: LanguageModel.ProviderOptions
-}): Effect.fn.Return<typeof OpenAiSchema.TextResponseFormatConfiguration.Encoded, AiError.AiError> {
+}): Effect.fn.Return<typeof OpenAiSchema.TextResponseFormatConfiguration.Encoded | undefined, AiError.AiError> {
   if (options.responseFormat.type === "json") {
     const name = options.responseFormat.objectName
     const schema = options.responseFormat.schema
@@ -2958,55 +3265,19 @@ const prepareResponseFormat = Effect.fnUntraced(function*({ config, options }: {
       strict: config.strictJsonSchema ?? true
     }
   }
-  return { type: "text" }
+  return undefined
 })
 
-interface ModelCapabilities {
-  readonly isReasoningModel: boolean
-  readonly systemMessageMode: "remove" | "system" | "developer"
-  readonly supportsFlexProcessing: boolean
-  readonly supportsPriorityProcessing: boolean
-  /**
-   * Allow temperature, topP, logProbs when reasoningEffort is none.
-   */
-  readonly supportsNonReasoningParameters: boolean
-}
+// Default new model names to reasoning without extending an allowlist.
+const nonReasoningModelPattern = /^(?:gpt-[34]|chatgpt-|chat-latest|gpt-\d+(?:\.\d+)?-chat)/
 
-const getModelCapabilities = (modelId: string): ModelCapabilities => {
-  const supportsFlexProcessing = modelId.startsWith("o3") ||
-    modelId.startsWith("o4-mini") ||
-    (modelId.startsWith("gpt-5") && !modelId.startsWith("gpt-5-chat"))
-
-  const supportsPriorityProcessing = modelId.startsWith("gpt-4") ||
-    modelId.startsWith("gpt-5-mini") ||
-    (modelId.startsWith("gpt-5") &&
-      !modelId.startsWith("gpt-5-nano") &&
-      !modelId.startsWith("gpt-5-chat")) ||
-    modelId.startsWith("o3") ||
-    modelId.startsWith("o4-mini")
-
-  // Use allowlist approach: only known reasoning models should use 'developer' role
-  // This prevents issues with fine-tuned models, third-party models, and custom models
-  const isReasoningModel = modelId.startsWith("o1") ||
-    modelId.startsWith("o3") ||
-    modelId.startsWith("o4-mini") ||
-    modelId.startsWith("codex-mini") ||
-    modelId.startsWith("computer-use-preview") ||
-    (modelId.startsWith("gpt-5") && !modelId.startsWith("gpt-5-chat"))
-
-  // https://platform.openai.com/docs/guides/latest-model#gpt-5-1-parameter-compatibility
-  // GPT-5.1 and GPT-5.2 support temperature, topP, logProbs when reasoningEffort is none
-  const supportsNonReasoningParameters = modelId.startsWith("gpt-5.1") || modelId.startsWith("gpt-5.2")
-
-  const systemMessageMode = isReasoningModel ? "developer" : "system"
-
-  return {
-    supportsFlexProcessing,
-    supportsPriorityProcessing,
-    isReasoningModel,
-    systemMessageMode,
-    supportsNonReasoningParameters
+const resolveReasoningModel = (config: typeof Config.Service): boolean => {
+  if (Predicate.isNotUndefined(config.reasoningModel)) {
+    return config.reasoningModel
   }
+  const model = config.model ?? ""
+  const baseModel = model.startsWith("ft:") ? model.slice(3) : model
+  return !nonReasoningModelPattern.test(baseModel)
 }
 
 const getApprovalRequestIdMapping = (prompt: Prompt.Prompt): ReadonlyMap<string, string> => {
@@ -3059,7 +3330,6 @@ const normalizeMcpToolCall = Effect.fnUntraced(function*<Tools extends ReadonlyA
         method,
         reason: new AiError.ToolParameterValidationError({
           toolName,
-          toolParams,
           description: `Failed to securely JSON parse tool parameters: ${cause}`
         })
       })
@@ -3106,63 +3376,79 @@ const getUsage = (usage: OpenAiSchema.ResponseUsage | null | undefined): Respons
   }
 }
 
-type ServiceTier = "default" | "auto" | "flex" | "scale" | "priority" | null
+type ServiceTier = "default" | "auto" | "flex" | "scale" | "priority" | "ultrafast" | null
 
-const toServiceTier = (value: string | undefined): {
-  readonly metadata: {
-    readonly openai: {
-      readonly serviceTier: ServiceTier
-    }
-  }
+const toFinishMetadata = (response: OpenAiSchema.Response): {
+  readonly metadata: Response.FinishPartMetadata
 } | undefined => {
-  switch (value) {
+  let serviceTier: ServiceTier | undefined
+  switch (response.service_tier) {
     case "default":
     case "auto":
     case "flex":
     case "scale":
     case "priority":
-      return { metadata: { openai: { serviceTier: value } } }
-    default:
-      return undefined
+    case "ultrafast":
+      serviceTier = response.service_tier
+      break
+  }
+
+  const promptCacheDiagnostics = response.prompt_cache_diagnostics
+  if (serviceTier === undefined && promptCacheDiagnostics === undefined) {
+    return undefined
+  }
+
+  return {
+    metadata: {
+      openai: {
+        ...(serviceTier === undefined ? undefined : { serviceTier }),
+        ...(promptCacheDiagnostics === undefined ? undefined : { promptCacheDiagnostics })
+      }
+    }
   }
 }
 
 const getUsageTokenDetail = (details: unknown, key: string): number | undefined =>
   Predicate.hasProperty(details, key) && typeof details[key] === "number" ? details[key] : undefined
 
-const transformToolCallParams = Effect.fnUntraced(function*<Tools extends ReadonlyArray<Tool.Any>>(
-  tools: Tools,
+const transformToolCallParams = Effect.fnUntraced(function*(
+  config: typeof Config.Service,
+  options: LanguageModel.ProviderOptions,
   toolName: string,
   toolParams: unknown
 ): Effect.fn.Return<unknown, AiError.AiError> {
-  const tool = tools.find((tool) => tool.name === toolName)
+  const tool = options.tools.find((tool) => tool.name === toolName)
 
   if (Predicate.isUndefined(tool)) {
+    if (options.toolCallValidation === "deferred") {
+      return toolParams
+    }
     return yield* AiError.make({
       module: "OpenAiLanguageModel",
       method: "makeResponse",
       reason: new AiError.ToolNotFoundError({
         toolName,
-        availableTools: tools.map((tool) => tool.name)
+        availableTools: options.tools.map((tool) => tool.name)
       })
     })
   }
 
+  if (!getToolStrictMode(tool, config) || (Tool.isDynamic(tool) && tool.jsonSchema !== undefined)) {
+    return toolParams
+  }
+
   const { codec } = yield* tryCodecTransform(tool.parametersSchema, "makeResponse")
 
-  const transform = Schema.decodeEffect(codec)
-
+  // Normalize valid parameters; leave invalid ones for Toolkit.
   return yield* (
-    transform(toolParams) as Effect.Effect<unknown, Schema.SchemaError>
-  ).pipe(Effect.mapError((error) =>
-    AiError.make({
-      module: "OpenAiLanguageModel",
-      method: "makeResponse",
-      reason: new AiError.ToolParameterValidationError({
-        toolName,
-        toolParams,
-        description: formatIssue(error.issue)
-      })
-    })
-  ))
+    Schema.decodeEffect(codec)(toolParams) as Effect.Effect<unknown, Schema.SchemaError>
+  ).pipe(
+    Effect.flatMap((decoded) =>
+      Schema.encodeUnknownEffect(Schema.toCodecJson(tool.parametersSchema))(decoded) as Effect.Effect<
+        unknown,
+        Schema.SchemaError
+      >
+    ),
+    Effect.orElseSucceed(() => toolParams)
+  )
 })

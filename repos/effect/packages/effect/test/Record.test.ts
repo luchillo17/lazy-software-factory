@@ -28,6 +28,14 @@ const symC = Symbol.for("c")
 
 const stringRecord: Record<string, number> = { a: 1, [symA]: null }
 const symbolRecord: Record<symbol, number> = { [symA]: 1, [symB]: 2 }
+const makeChangingRecord = () => {
+  let reads = 0
+  return {
+    get a(): string | number {
+      return ++reads === 1 ? "ready" : 42
+    }
+  }
+}
 
 describe("Record", () => {
   describe("string | symbol APIs", () => {
@@ -215,18 +223,19 @@ describe("Record", () => {
     it("filter", () => {
       const x: Record<string, number> = { a: 1, b: 2, c: 3, d: 4, [symA]: null }
       deepStrictEqual(Record.filter(x, (value) => value > 2), { c: 3, d: 4 })
+      deepStrictEqual(Record.filter(makeChangingRecord(), (v): v is string => typeof v === "string"), { a: "ready" })
     })
 
     it("partition", () => {
       const f = (n: number) => (n > 2 ? Result.succeed(n + 1) : Result.fail(n - 1))
       deepStrictEqual(Record.partition({}, f), [{}, {}])
-      deepStrictEqual(Record.partition({ a: 1, b: 3, [symA]: null }, f), [{ a: 0 }, { b: 4 }])
+      deepStrictEqual(Record.partition({ a: 1, b: 3, [symA]: null }, f), [{ b: 4 }, { a: 0 }])
     })
 
     it("separate", () => {
       deepStrictEqual(
         Record.separate({ a: Result.fail("e"), b: Result.succeed(1), [symA]: null }),
-        [{ a: "e" }, { b: 1 }]
+        [{ b: 1 }, { a: "e" }]
       )
       // should ignore non own properties
       const o: Record.ReadonlyRecord<"a", Result.Result<number, string>> = Object.create({ a: 1 })
@@ -408,6 +417,7 @@ describe("Record", () => {
           Record.findFirst(record, (v) => v < 2),
           Option.some(["a", 1])
         )
+        assertSome(Record.findFirst(makeChangingRecord(), (v): v is string => typeof v === "string"), ["a", "ready"])
       })
     })
   })

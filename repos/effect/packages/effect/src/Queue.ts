@@ -4,8 +4,11 @@
  * A `Queue<A, E>` accepts values, hands each value to one consumer in offer
  * order, and can complete, fail, interrupt, or shut down. Queues can be bounded
  * or unbounded, and bounded queues can suspend, drop, or slide values when
- * producers are faster than consumers.
+ * producers are faster than consumers. Offers wait only when an open queue
+ * uses the `"suspend"` strategy and cannot accept the offered messages
+ * immediately.
  *
+ * @stability stable
  * @since 3.8.0
  */
 import * as Arr from "./Array.ts"
@@ -16,6 +19,7 @@ import { constant, constTrue, dual, identity } from "./Function.ts"
 import type { Inspectable } from "./Inspectable.ts"
 import * as core from "./internal/core.ts"
 import { PipeInspectableProto } from "./internal/core.ts"
+import * as Count from "./internal/count.ts"
 import * as internalEffect from "./internal/effect.ts"
 import * as MutableList from "./MutableList.ts"
 import * as Option from "./Option.ts"
@@ -39,6 +43,7 @@ const DequeueTypeId = "~effect/Queue/Dequeue"
  * @see {@link isEnqueue} for checking values that only need write access
  * @see {@link isDequeue} for checking values that only need read access
  *
+ * @stability stable
  * @category guards
  * @since 2.0.0
  */
@@ -63,6 +68,7 @@ export const isQueue = <A = unknown, E = unknown>(
  * @see {@link isDequeue} for checking for the read side of a queue
  * @see {@link asEnqueue} for narrowing an existing `Queue` to its write-only interface
  *
+ * @stability stable
  * @category guards
  * @since 2.0.0
  */
@@ -83,6 +89,7 @@ export const isEnqueue = <A = unknown, E = unknown>(
  * @see {@link isEnqueue} for checking for the write side of a queue
  * @see {@link asDequeue} for narrowing an existing `Queue` to its read-only interface
  *
+ * @stability stable
  * @category guards
  * @since 2.0.0
  */
@@ -106,6 +113,7 @@ export const isDequeue = <A = unknown, E = unknown>(
  * @see {@link asDequeue} for exposing only the read side of a `Queue`
  * @see {@link Enqueue} for the write-only queue handle returned by this conversion
  *
+ * @stability stable
  * @category converting
  * @since 4.0.0
  */
@@ -127,6 +135,7 @@ export const asEnqueue = <A, E>(self: Queue<A, E>): Enqueue<A, E> => self
  * @see {@link asEnqueue} for narrowing a queue to its producer side
  * @see {@link Dequeue} for the consumer-side queue handle returned by this function
  *
+ * @stability stable
  * @category converting
  * @since 4.0.0
  */
@@ -161,6 +170,7 @@ export const asDequeue: <A, E>(self: Queue<A, E>) => Dequeue<A, E> = identity
  * await Effect.runPromise(program) // => ["hello", "world", "!"]
  * ```
  *
+ * @stability stable
  * @category models
  * @since 2.0.0
  */
@@ -178,6 +188,7 @@ export interface Enqueue<in A, in E = never> extends Inspectable {
  * Companion namespace containing type-level metadata for the `Enqueue`
  * write-only queue interface.
  *
+ * @stability stable
  * @since 2.0.0
  */
 export declare namespace Enqueue {
@@ -229,6 +240,7 @@ export declare namespace Enqueue {
  * await Effect.runPromise(program) // => "a"
  * ```
  *
+ * @stability stable
  * @category models
  * @since 2.0.0
  */
@@ -246,6 +258,7 @@ export interface Dequeue<out A, out E = never> extends Inspectable {
  * Companion namespace containing type-level metadata for the `Dequeue`
  * read-only queue interface.
  *
+ * @stability stable
  * @since 2.0.0
  */
 export declare namespace Dequeue {
@@ -297,6 +310,7 @@ export declare namespace Dequeue {
  * await Effect.runPromise(program) // => ["hello", "world", "!"]
  * ```
  *
+ * @stability stable
  * @category models
  * @since 2.0.0
  */
@@ -308,6 +322,7 @@ export interface Queue<in out A, in out E = never> extends Enqueue<A, E>, Dequeu
  * Companion namespace containing type-level metadata and low-level state types
  * for `Queue`.
  *
+ * @stability stable
  * @since 2.0.0
  */
 export declare namespace Queue {
@@ -343,13 +358,13 @@ export declare namespace Queue {
   export type State<A, E> =
     | {
       readonly _tag: "Open"
-      readonly takers: Set<(_: Effect<void, E>) => void>
+      readonly takers: Set<Taker<E>>
       readonly offers: Set<OfferEntry<A>>
       readonly awaiters: Set<(_: Effect<void, E>) => void>
     }
     | {
       readonly _tag: "Closing"
-      readonly takers: Set<(_: Effect<void, E>) => void>
+      readonly takers: Set<Taker<E>>
       readonly offers: Set<OfferEntry<A>>
       readonly awaiters: Set<(_: Effect<void, E>) => void>
       readonly exit: Failure<never, E>
@@ -383,6 +398,24 @@ export declare namespace Queue {
       readonly message: A
       readonly resume: (_: Effect<boolean>) => void
     }
+
+  /**
+   * Represents a suspended take waiting for the queue to become readable.
+   *
+   * **Details**
+   *
+   * `ready` reports whether the take can now complete, so a batch take is
+   * only resumed once its minimum is available. `resume` completes the
+   * suspended take, with `void` to retry or with a failure exit when the queue
+   * is done.
+   *
+   * @category models
+   * @since 4.0.0
+   */
+  export interface Taker<E> {
+    readonly ready: () => boolean
+    readonly resume: (_: Effect<void, E>) => void
+  }
 }
 
 const variance = {
@@ -442,6 +475,7 @@ const QueueProto = {
  * await Effect.runPromise(program) // => { messages: [1, 2, 3, 4, 5], done: Cause.Done(), failed: true }
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -494,6 +528,7 @@ export const make = <A, E = never>(
  * await Effect.runPromise(program) // => 2
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -531,6 +566,7 @@ export const bounded = <A, E = never>(capacity: number): Effect<Queue<A, E>> => 
  * await Effect.runPromise(program) // => [2, 3, 4]
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -567,6 +603,7 @@ export const sliding = <A, E = never>(capacity: number): Effect<Queue<A, E>> => 
  * await Effect.runPromise(program) // => [true, true, false, [1, 2]]
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -605,19 +642,28 @@ export const dropping = <A, E = never>(capacity: number): Effect<Queue<A, E>> =>
  * await Effect.runPromise(program) // => { size: 5, messages: ["message1", "message2", "message3", "message4", "message5"] }
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
 export const unbounded = <A, E = never>(): Effect<Queue<A, E>> => make()
 
 /**
- * Adds a message to the queue. Returns `false` if the queue is done.
+ * Offers one message to the queue. Returns `false` without waiting if the queue
+ * is closing or done.
  *
  * **Details**
  *
- * For bounded queues, this operation may suspend if the queue is at capacity,
- * depending on the backpressure strategy. For dropping/sliding queues, it may
- * return false or succeed immediately by dropping/sliding existing messages.
+ * On an open queue, the result depends on the strategy:
+ *
+ * - A suspending queue waits only if it cannot accept the message immediately.
+ *   Even a zero-capacity queue can hand a message to a waiting taker.
+ * - A dropping queue returns `false` if the message does not fit, or `true` if
+ *   it fits.
+ * - A sliding queue returns `true` without waiting, discarding messages as
+ *   needed.
+ * - An unbounded queue always accepts the message and returns `true` without
+ *   waiting.
  *
  * **Example** (Offering a value)
  *
@@ -639,37 +685,29 @@ export const unbounded = <A, E = never>(): Effect<Queue<A, E>> => make()
  * await Effect.runPromise(program) // => { offered: [true, true], size: 2 }
  * ```
  *
+ * @stability stable
  * @category offering
  * @since 2.0.0
  */
-export const offer = <A, E>(self: Enqueue<A, E>, message: Types.NoInfer<A>): Effect<boolean> =>
-  internalEffect.suspend(() => {
-    if (self.state._tag !== "Open") {
-      return exitFalse
-    } else if (self.messages.length >= self.capacity) {
-      switch (self.strategy) {
-        case "dropping":
-          return exitFalse
-        case "suspend":
-          if (self.capacity <= 0 && self.state.takers.size > 0) {
-            MutableList.append(self.messages, message)
-            releaseTakers(self as Queue<A, E>)
-            return exitTrue
-          }
-          return offerRemainingSingle(self as Queue<A, E>, message)
-        case "sliding":
-          MutableList.take(self.messages)
-          MutableList.append(self.messages, message)
-          return exitTrue
-      }
-    }
-    MutableList.append(self.messages, message)
-    scheduleReleaseTaker(self as Queue<A, E>)
-    return exitTrue
-  })
+export const offer: {
+  <A>(message: A): <E>(self: Enqueue<A, E>) => Effect<boolean>
+  <A, E>(self: Enqueue<A, E>, message: Types.NoInfer<A>): Effect<boolean>
+} = dual(
+  2,
+  <A, E>(self: Enqueue<A, E>, message: Types.NoInfer<A>): Effect<boolean> =>
+    // A suspending queue goes straight to the wait, whose registration makes
+    // the offer: it resumes at once unless the queue is open and full.
+    self.strategy === "suspend"
+      ? offerOrWait(self, message)
+      : internalEffect.suspend(() => offerUnsafe(self, message) ? exitTrue : exitFalse)
+)
 
 /**
- * Adds a message to the queue synchronously. Returns `false` if the queue is done.
+ * Adds a message to the queue synchronously. Returns `false` without adding the
+ * message if the queue is closing or done, or if it is full with a non-sliding
+ * strategy (`"suspend"` or `"dropping"`). A queue with non-positive capacity can
+ * still accept a message when a taker is waiting. A sliding queue with
+ * non-positive capacity discards the message when no taker is waiting.
  *
  * **When to use**
  *
@@ -702,6 +740,7 @@ export const offer = <A, E>(self: Enqueue<A, E>, message: Types.NoInfer<A>): Eff
  * await Effect.runPromise(program) // => { offered: [true, true], size: 2 }
  * ```
  *
+ * @stability stable
  * @category offering
  * @since 4.0.0
  */
@@ -709,13 +748,18 @@ export const offerUnsafe = <A, E>(self: Enqueue<A, E>, message: Types.NoInfer<A>
   if (self.state._tag !== "Open") {
     return false
   } else if (self.messages.length >= self.capacity) {
-    if (self.strategy === "sliding") {
-      MutableList.take(self.messages)
+    if (self.capacity <= 0 && self.state.takers.size > (self.strategy === "sliding" ? 0 : self.messages.length)) {
       MutableList.append(self.messages, message)
-      return true
-    } else if (self.capacity <= 0 && self.state.takers.size > 0) {
-      MutableList.append(self.messages, message)
+      if (self.strategy === "sliding") {
+        MutableList.takeNVoid(self.messages, self.messages.length - self.state.takers.size)
+      }
       releaseTakers(self as Queue<A, E>)
+      return true
+    } else if (self.strategy === "sliding") {
+      if (self.capacity > 0) {
+        MutableList.take(self.messages)
+        MutableList.append(self.messages, message)
+      }
       return true
     }
     return false
@@ -736,9 +780,16 @@ export const offerUnsafe = <A, E>(self: Enqueue<A, E>, message: Types.NoInfer<A>
  *
  * **Details**
  *
- * For bounded queues, this operation may suspend if the queue doesn't have
- * enough capacity. The operation returns an array of messages that couldn't
- * be added (empty array means all messages were successfully added).
+ * A closing or done queue returns every input message without waiting. On an
+ * open queue, the result depends on the strategy:
+ *
+ * - A suspending queue accepts what fits and waits only if it cannot accept
+ *   the rest immediately. If the queue completes before accepting the entire
+ *   batch, the result is the unaccepted suffix in input order.
+ * - A dropping queue returns the messages that did not fit without waiting.
+ * - A sliding queue returns `[]` without waiting, even if it discards messages.
+ * - An unbounded queue accepts the whole batch and returns `[]` without
+ *   waiting.
  *
  * **Example** (Offering multiple values)
  *
@@ -756,22 +807,23 @@ export const offerUnsafe = <A, E>(self: Enqueue<A, E>, message: Types.NoInfer<A>
  * await Effect.runPromise(program) // => [4, 5]
  * ```
  *
+ * @stability stable
  * @category offering
  * @since 2.0.0
  */
-export const offerAll = <A, E>(self: Enqueue<A, E>, messages: Iterable<A>): Effect<Array<A>> =>
-  internalEffect.suspend(() => {
-    if (self.state._tag !== "Open") {
-      return internalEffect.succeed(Arr.fromIterable(messages))
+export const offerAll: {
+  <A>(messages: Iterable<A>): <E>(self: Enqueue<A, E>) => Effect<Array<A>>
+  <A, E>(self: Enqueue<A, E>, messages: Iterable<A>): Effect<Array<A>>
+} = dual(2, <A, E>(self: Enqueue<A, E>, messages: Iterable<A>): Effect<Array<A>> =>
+  // Admitting what fits and registering the rest are one step, so no take can
+  // free capacity between them
+  internalEffect.callbackNoSignal<Array<A>>((resume) => {
+    const remaining = offerAllUnsafe(self, messages)
+    if (remaining.length === 0 || self.strategy === "dropping") {
+      return resume(core.exitSucceed(remaining))
     }
-    const remaining = offerAllUnsafe(self as Queue<A, E>, messages)
-    if (remaining.length === 0) {
-      return core.exitSucceed([])
-    } else if (self.strategy === "dropping") {
-      return internalEffect.succeed(remaining)
-    }
-    return offerRemainingArray(self as Queue<A, E>, remaining)
-  })
+    return waitToOffer(self, { _tag: "Array", remaining, offset: 0, resume })
+  }, self))
 
 /**
  * Adds multiple messages to the queue synchronously. Returns the remaining messages that
@@ -806,6 +858,7 @@ export const offerAll = <A, E>(self: Enqueue<A, E>, messages: Iterable<A>): Effe
  * await Effect.runPromise(program) // => { remaining: [4, 5], size: 3 }
  * ```
  *
+ * @stability stable
  * @category offering
  * @since 4.0.0
  */
@@ -818,15 +871,14 @@ export const offerAllUnsafe = <A, E>(self: Enqueue<A, E>, messages: Iterable<A>)
   ) {
     MutableList.appendAll(self.messages, messages)
     if (self.strategy === "sliding") {
-      MutableList.takeN(self.messages, self.messages.length - self.capacity)
+      const capacity = self.capacity <= 0 ? self.state.takers.size : self.capacity
+      MutableList.takeNVoid(self.messages, self.messages.length - capacity)
     }
     scheduleReleaseTaker(self as Queue<A, E>)
     return []
   }
-  const free = self.capacity <= 0
-    ? self.state.takers.size
-    : self.capacity - self.messages.length
-  if (free === 0) {
+  const free = (self.capacity <= 0 ? self.state.takers.size : self.capacity) - self.messages.length
+  if (free <= 0) {
     return Arr.fromIterable(messages)
   }
   const remaining: Array<A> = []
@@ -866,10 +918,14 @@ export const offerAllUnsafe = <A, E>(self: Enqueue<A, E>, messages: Iterable<A>)
  * await Effect.runPromise(program) // => [true, Exit.fail("Something went wrong")]
  * ```
  *
+ * @stability stable
  * @category completion
  * @since 4.0.0
  */
-export const fail = <A, E>(self: Enqueue<A, E>, error: E) => failCause(self, core.causeFail(error))
+export const fail: {
+  <E>(error: E): <A>(self: Enqueue<A, E>) => Effect<boolean>
+  <A, E>(self: Enqueue<A, E>, error: E): Effect<boolean>
+} = dual(2, <A, E>(self: Enqueue<A, E>, error: E): Effect<boolean> => failCause(self, core.causeFail(error)))
 
 /**
  * Fails the queue with a cause. If the queue is already done, `false` is
@@ -895,6 +951,7 @@ export const fail = <A, E>(self: Enqueue<A, E>, error: E) => failCause(self, cor
  * await Effect.runPromise(program) // => [true, Exit.failCause(Cause.fail("Queue processing failed"))]
  * ```
  *
+ * @stability stable
  * @category completion
  * @since 4.0.0
  */
@@ -940,6 +997,7 @@ export const failCause: {
  * await Effect.runPromise(program) // => [true, Exit.failCause(Cause.fail("Processing error"))]
  * ```
  *
+ * @stability stable
  * @category completion
  * @since 4.0.0
  */
@@ -957,6 +1015,8 @@ export const failCauseUnsafe = <A, E>(self: Enqueue<A, E>, cause: Cause<E>): boo
     return true
   }
   self.state = { ...self.state, _tag: "Closing", exit: fail }
+  // Batch takers waiting on a minimum can now drain the remainder.
+  scheduleReleaseTaker(self)
   return true
 }
 
@@ -998,6 +1058,7 @@ export const failCauseUnsafe = <A, E>(self: Enqueue<A, E>, cause: Cause<E>): boo
  * await Effect.runPromise(program) // => [true, false, 1]
  * ```
  *
+ * @stability stable
  * @category completion
  * @since 4.0.0
  */
@@ -1049,6 +1110,7 @@ export const end = <A, E>(self: Enqueue<A, E | Done>): Effect<boolean> => failCa
  * await Effect.runPromise(program) // => { ended: true, states: ["Closing", "Done"] }
  * ```
  *
+ * @stability stable
  * @category completion
  * @since 4.0.0
  */
@@ -1093,6 +1155,7 @@ export const endUnsafe = <A, E>(self: Enqueue<A, E | Done>) => failCauseUnsafe(s
  * await Effect.runPromise(program) // => { interrupted: true, offerResult: false, messages: [1, 2], isDone: true }
  * ```
  *
+ * @stability stable
  * @category completion
  * @since 4.0.0
  */
@@ -1105,8 +1168,8 @@ export const interrupt = <A, E>(self: Enqueue<A, E>): Effect<boolean> =>
  *
  * **Details**
  *
- * The operation is idempotent and returns `true`, including when the queue has
- * already been shut down or completed.
+ * Returns `true` when the queue is shut down by this call, or `false` when it
+ * has already been shut down or completed.
  *
  * **Example** (Shutting down queues)
  *
@@ -1131,29 +1194,47 @@ export const interrupt = <A, E>(self: Enqueue<A, E>): Effect<boolean> =>
  * await Effect.runPromise(program) // => { wasShutdown: true, size: 0 }
  * ```
  *
+ * @see {@link shutdownUnsafe} for synchronous shutdown
+ * @stability stable
  * @category completion
  * @since 2.0.0
  */
-export const shutdown = <A, E>(self: Enqueue<A, E>): Effect<boolean> =>
-  internalEffect.sync(() => {
-    if (self.state._tag === "Done") {
-      return true
-    }
-    MutableList.clear(self.messages)
-    const offers = self.state.offers
-    finalize(self, self.state._tag === "Open" ? exitInterrupt : self.state.exit)
-    if (offers.size > 0) {
-      for (const entry of offers) {
-        if (entry._tag === "Single") {
-          entry.resume(exitFalse)
-        } else {
-          entry.resume(core.exitSucceed(entry.remaining.slice(entry.offset)))
-        }
-      }
-      offers.clear()
-    }
-    return true
-  })
+export const shutdown = <A, E>(self: Enqueue<A, E>): Effect<boolean> => internalEffect.sync(() => shutdownUnsafe(self))
+
+/**
+ * Shuts down the queue synchronously, discarding buffered messages and resuming
+ * pending operations.
+ *
+ * **When to use**
+ *
+ * Use when a synchronous callback must discard buffered messages and settle
+ * pending queue operations before returning.
+ *
+ * **Details**
+ *
+ * An open queue completes with an interruption. A queue already closing retains
+ * its completion cause. Call `failCauseUnsafe` first to shut down with a specific
+ * failure. Returns `true` when the queue is shut down by this call, or `false`
+ * when it has already been shut down or completed.
+ *
+ * @see {@link shutdown} for the effectful variant
+ * @see {@link failCauseUnsafe} to set a failure before discarding buffered messages
+ * @stability stable
+ * @category completion
+ * @since 4.0.0
+ */
+export const shutdownUnsafe = <A, E>(self: Enqueue<A, E>): boolean => {
+  if (self.state._tag === "Done") {
+    return false
+  }
+  MutableList.clear(self.messages)
+  const offers = self.state.offers
+  finalize(self, self.state._tag === "Open" ? exitInterrupt : self.state.exit)
+  for (const entry of offers) {
+    resumeUnoffered(entry)
+  }
+  return true
+}
 
 /**
  * Takes and returns all currently buffered messages without waiting for more.
@@ -1188,16 +1269,14 @@ export const shutdown = <A, E>(self: Enqueue<A, E>): Effect<boolean> =>
  * await Effect.runPromise(program) // => { messages: [1, 2, 3, 4, 5], size: 0, empty: [] }
  * ```
  *
+ * @stability stable
  * @category taking
  * @since 4.0.0
  */
 export const clear = <A, E>(self: Dequeue<A, E>): Effect<Array<A>, Pull.ExcludeDone<E>> =>
-  internalEffect.suspend(() => {
+  suspendTake(() => {
     if (self.state._tag === "Done") {
-      if (Pull.isDoneCause(self.state.exit.cause)) {
-        return internalEffect.succeed([])
-      }
-      return self.state.exit
+      return Pull.catchDone(self.state.exit, () => internalEffect.succeed([]))
     }
     const messages = takeAllUnsafe(self)
     releaseCapacity(self)
@@ -1237,6 +1316,7 @@ export const clear = <A, E>(self: Dequeue<A, E>): Effect<Array<A>, Pull.ExcludeD
  * await Effect.runPromise(program) // => [1, 2, 3, 4, 5]
  * ```
  *
+ * @stability stable
  * @category taking
  * @since 2.0.0
  */
@@ -1265,6 +1345,7 @@ export const takeAll = <A, E>(self: Dequeue<A, E>): Effect<Arr.NonEmptyArray<A>,
  * await Effect.runPromise(program) // => [1, 2, 3, 4, 5]
  * ```
  *
+ * @stability stable
  * @category taking
  * @since 4.0.0
  */
@@ -1294,9 +1375,11 @@ export const collect = <A, E>(self: Dequeue<A, E | Done>): Effect<Array<A>, Pull
  * **Details**
  *
  * The operation may wait until enough messages are available to satisfy the
- * queue's batching rules. If `n` is less than or equal to zero, it succeeds
- * with an empty array. If the queue completes or fails before messages can be
- * taken, the effect fails with the queue's terminal error.
+ * queue's batching rules. Finite fractional values of `n` are rounded down.
+ * If `n` is `NaN` or non-positive, it succeeds with an empty array. If the
+ * queue is closing, drains the currently available messages even when fewer
+ * than `n` are available. Once the queue is done, the effect fails with the
+ * queue's terminal error.
  *
  * **Example** (Taking a fixed number of values)
  *
@@ -1323,13 +1406,14 @@ export const collect = <A, E>(self: Dequeue<A, E | Done>): Effect<Array<A>, Pull
  * await Effect.runPromise(program) // => [[1, 2, 3], [4, 5], [6, 7]]
  * ```
  *
+ * @stability stable
  * @category taking
  * @since 2.0.0
  */
-export const takeN = <A, E>(
-  self: Dequeue<A, E>,
-  n: number
-): Effect<Array<A>, E> => takeBetween(self, n, n)
+export const takeN: {
+  (n: number): <A, E>(self: Dequeue<A, E>) => Effect<Array<A>, E>
+  <A, E>(self: Dequeue<A, E>, n: number): Effect<Array<A>, E>
+} = dual(2, <A, E>(self: Dequeue<A, E>, n: number): Effect<Array<A>, E> => takeBetween(self, n, n))
 
 /**
  * Takes between `min` and `max` messages from the queue.
@@ -1337,9 +1421,11 @@ export const takeN = <A, E>(
  * **Details**
  *
  * The operation waits when fewer than the required minimum messages are
- * available. It returns at most `max` messages. If the queue completes or fails
- * before the minimum can be satisfied, the effect fails with the queue's
- * terminal error.
+ * available. It returns at most `max` messages. Finite fractional bounds are
+ * rounded down, while `NaN` and non-positive bounds are treated as `0`. If the
+ * queue is closing, drains the currently available messages even when fewer
+ * than `min` are available. Once the queue is done, the effect fails with the
+ * queue's terminal error.
  *
  * **Example** (Taking a bounded batch of values)
  *
@@ -1366,17 +1452,21 @@ export const takeN = <A, E>(
  * await Effect.runPromise(program) // => [[1, 2, 3, 4, 5], [6, 7, 8]]
  * ```
  *
+ * @stability stable
  * @category taking
  * @since 2.0.0
  */
-export const takeBetween = <A, E>(
-  self: Dequeue<A, E>,
-  min: number,
-  max: number
-): Effect<Array<A>, E> =>
-  internalEffect.suspend(() =>
-    takeBetweenUnsafe(self, min, max) ?? internalEffect.andThen(awaitTake(self), takeBetween(self, 1, max))
+export const takeBetween: {
+  (min: number, max: number): <A, E>(self: Dequeue<A, E>) => Effect<Array<A>, E>
+  <A, E>(self: Dequeue<A, E>, min: number, max: number): Effect<Array<A>, E>
+} = dual(3, <A, E>(self: Dequeue<A, E>, min: number, max: number): Effect<Array<A>, E> => {
+  min = Count.normalize(min)
+  max = Count.normalize(max)
+  return suspendTake(() =>
+    takeBetweenUnsafe(self, min, max) ??
+      internalEffect.andThen(awaitTake(self, () => canTake(self, min)), takeBetween(self, min, max))
   )
+})
 
 /**
  * Takes a single message from the queue, or wait for a message to be
@@ -1414,13 +1504,22 @@ export const takeBetween = <A, E>(
  * await Effect.runPromise(program) // => [["first", "second"], Exit.fail(Cause.Done())]
  * ```
  *
+ * @stability stable
  * @category taking
  * @since 2.0.0
  */
-export const take = <A, E>(self: Dequeue<A, E>): Effect<A, E> =>
-  internalEffect.suspend(
-    () => takeUnsafe(self) ?? internalEffect.andThen(awaitTake(self), take(self))
-  )
+export const take: <A, E>(self: Dequeue<A, E>) => Effect<A, E> = core.makePrimitive({
+  // Holds the queue itself, so a take allocates no closure. Like
+  // `suspendTake`, it delivers an available message in the same fiber step.
+  op: "QueueTake",
+  [core.evaluate](fiber) {
+    const self = this[core.args]
+    const exit = takeUnsafe(self)
+    return exit !== undefined
+      ? (exit as unknown as core.Primitive)[core.evaluate](fiber)
+      : internalEffect.andThen(awaitTake(self, () => canTake(self, 1)), take(self))
+  }
+})
 
 /**
  * Attempts to take one item from the queue without waiting.
@@ -1453,11 +1552,12 @@ export const take = <A, E>(self: Dequeue<A, E>): Effect<A, E> =>
  * await Effect.runPromise(program) // => [Option.none(), Option.some(42)]
  * ```
  *
+ * @stability stable
  * @category taking
  * @since 2.0.0
  */
 export const poll = <A, E>(self: Dequeue<A, E>): Effect<Option.Option<A>> =>
-  internalEffect.suspend(() => {
+  suspendTake(() => {
     const result = takeUnsafe(self)
     if (result === undefined) {
       return internalEffect.succeed(Option.none())
@@ -1492,6 +1592,7 @@ export const poll = <A, E>(self: Dequeue<A, E>): Effect<Option.Option<A>> =>
  * await Effect.runPromise(program) // => 42
  * ```
  *
+ * @stability stable
  * @category taking
  * @since 4.0.0
  */
@@ -1503,7 +1604,8 @@ export const peek = <A, E>(self: Dequeue<A, E>): Effect<A, E> =>
     if (self.messages.length > 0 && self.messages.head) {
       return internalEffect.succeed(self.messages.head.array[self.messages.head.offset])
     }
-    return internalEffect.andThen(awaitTake(self), peek(self))
+    // Pending offers on a rendezvous queue are not visible to peek.
+    return internalEffect.andThen(awaitTake(self, () => self.messages.length > 0), peek(self))
   })
 
 /**
@@ -1546,6 +1648,7 @@ export const peek = <A, E>(self: Dequeue<A, E>): Effect<A, E> =>
  * await Effect.runPromise(program) // => [Exit.succeed(1), Exit.succeed(2), undefined]
  * ```
  *
+ * @stability stable
  * @category taking
  * @since 4.0.0
  */
@@ -1558,31 +1661,104 @@ export const takeUnsafe = <A, E>(self: Dequeue<A, E>): Exit<A, E> | undefined =>
     releaseCapacity(self)
     return core.exitSucceed(message)
   } else if (self.capacity <= 0 && self.state.offers.size > 0) {
-    self.capacity = 1
-    releaseCapacity(self)
-    self.capacity = 0
-    const message = MutableList.take(self.messages)!
+    const message = takeOfferUnsafe(self.state.offers)
     releaseCapacity(self)
     return core.exitSucceed(message)
   }
   return undefined
 }
 
+/**
+ * Manually releases current queue takers synchronously.
+ *
+ * **When to use**
+ *
+ * Use when synchronous offers should release waiting consumers immediately
+ * instead of waiting for the scheduled release task.
+ *
+ * **Details**
+ *
+ * This immediately runs the queue's taker-release pass instead of waiting for
+ * its scheduled task. It does not complete the queue or resume fibers waiting
+ * on `Queue.await`.
+ *
+ * **Example** (Releasing a waiting taker synchronously)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Fiber, Queue } from "effect"
+ *
+ * const program = Effect.gen(function*() {
+ *   const queue = yield* Queue.unbounded<number>()
+ *   const taker = yield* Queue.take(queue).pipe(Effect.forkChild)
+ *   yield* Effect.yieldNow
+ *
+ *   Queue.offerUnsafe(queue, 1)
+ *   Queue.flushUnsafe(queue)
+ *
+ *   return yield* Fiber.join(taker)
+ * })
+ *
+ * await Effect.runPromise(program) // => 1
+ * ```
+ *
+ * @stability stable
+ * @category offering
+ * @since 4.0.0
+ */
+export const flushUnsafe = <A, E>(self: Enqueue<A, E>): void => releaseTakers(self)
+
+/**
+ * Manually releases current queue takers.
+ *
+ * **When to use**
+ *
+ * Use when synchronous offers should release waiting consumers through an
+ * `Effect` instead of waiting for the scheduled release task.
+ *
+ * **Details**
+ *
+ * This immediately runs the queue's taker-release pass instead of waiting for
+ * its scheduled task. It does not complete the queue or resume fibers waiting
+ * on `Queue.await`.
+ *
+ * **Example** (Releasing a waiting taker)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Fiber, Queue } from "effect"
+ *
+ * const program = Effect.gen(function*() {
+ *   const queue = yield* Queue.unbounded<number>()
+ *   const taker = yield* Queue.take(queue).pipe(Effect.forkChild)
+ *   yield* Effect.yieldNow
+ *
+ *   Queue.offerUnsafe(queue, 1)
+ *   yield* Queue.flush(queue)
+ *
+ *   return yield* Fiber.join(taker)
+ * })
+ *
+ * await Effect.runPromise(program) // => 1
+ * ```
+ *
+ * @stability stable
+ * @category offering
+ * @since 4.0.0
+ */
+export const flush = <A, E>(self: Enqueue<A, E>): Effect<void> => internalEffect.sync(() => flushUnsafe(self))
+
 const await_ = <A, E>(self: Dequeue<A, E>): Effect<void, Exclude<E, Done>> =>
-  internalEffect.callback<void, Exclude<E, Done>>((resume) => {
+  internalEffect.callbackNoSignal<void, Exclude<E, Done>>((resume) => {
+    const awaiter = (effect: Effect<void, E>) => resume(Pull.catchDone(effect, () => internalEffect.exitVoid))
     if (self.state._tag === "Done") {
-      if (Pull.isDoneCause(self.state.exit.cause)) {
-        return resume(internalEffect.exitVoid)
-      }
-      return resume(self.state.exit)
+      return awaiter(self.state.exit)
     }
-    self.state.awaiters.add(resume)
+    self.state.awaiters.add(awaiter)
     return internalEffect.sync(() => {
       if (self.state._tag !== "Done") {
-        self.state.awaiters.delete(resume)
+        self.state.awaiters.delete(awaiter)
       }
     })
-  })
+  }, self)
 
 export {
   /**
@@ -1610,6 +1786,7 @@ export {
    * @see {@link interrupt} for graceful interruption after buffered messages are drained
    * @see {@link shutdown} for immediately discarding buffered messages and resuming pending operations
    *
+   * @stability stable
    * @category completion
    * @since 4.0.0
    */
@@ -1653,6 +1830,7 @@ export {
  * await Effect.runPromise(program) // => [0, 5, 5]
  * ```
  *
+ * @stability stable
  * @category sizes
  * @since 2.0.0
  */
@@ -1681,6 +1859,7 @@ export const size = <A, E>(self: Dequeue<A, E>): Effect<number> => internalEffec
  * await Effect.runPromise(program) // => [false, true]
  * ```
  *
+ * @stability stable
  * @category predicates
  * @since 2.0.0
  */
@@ -1731,6 +1910,7 @@ export const isFull = <A, E>(self: Dequeue<A, E>): Effect<boolean> => internalEf
  * await Effect.runPromise(program) // => [0, 3, 3]
  * ```
  *
+ * @stability stable
  * @category sizes
  * @since 4.0.0
  */
@@ -1764,6 +1944,7 @@ export const sizeUnsafe = <A, E>(self: Dequeue<A, E>): number => self.state._tag
  * await Effect.runPromise(program) // => [false, true]
  * ```
  *
+ * @stability stable
  * @category predicates
  * @since 4.0.0
  */
@@ -1800,6 +1981,7 @@ export const isFullUnsafe = <A, E>(self: Dequeue<A, E>): boolean => sizeUnsafe(s
  * await Effect.runPromise(program) // => [true, Exit.fail(Cause.Done())]
  * ```
  *
+ * @stability stable
  * @category completion
  * @since 4.0.0
  */
@@ -1838,13 +2020,13 @@ const exitFailDone = core.exitFail(core.Done()) as Failure<never, Done>
 const exitInterrupt = internalEffect.exitInterrupt() as Failure<never, never>
 
 const releaseTakers = <A, E>(self: Enqueue<A, E>) => {
-  self.scheduleRunning = false
   if (self.state._tag === "Done" || self.state.takers.size === 0) {
     return
   }
   for (const taker of self.state.takers) {
+    if (!taker.ready()) continue
     self.state.takers.delete(taker)
-    taker(internalEffect.exitVoid)
+    taker.resume(internalEffect.exitVoid)
     if (self.messages.length === 0) {
       break
     }
@@ -1856,7 +2038,10 @@ const scheduleReleaseTaker = <A, E>(self: Enqueue<A, E>) => {
     return
   }
   self.scheduleRunning = true
-  self.dispatcher.scheduleTask(() => releaseTakers(self), 0)
+  self.dispatcher.scheduleTask(() => {
+    self.scheduleRunning = false
+    releaseTakers(self)
+  }, 0)
 }
 
 const takeBetweenUnsafe = <A, E>(
@@ -1868,55 +2053,83 @@ const takeBetweenUnsafe = <A, E>(
     return self.state.exit
   } else if (max <= 0 || min <= 0) {
     return core.exitSucceed([])
-  } else if (self.capacity <= 0 && self.state.offers.size > 0) {
-    self.capacity = 1
-    releaseCapacity(self)
-    self.capacity = 0
-    const messages = [MutableList.take(self.messages)!]
-    releaseCapacity(self)
-    return core.exitSucceed(messages)
+  } else if (!canTake(self, min)) {
+    return undefined
   }
-  min = Math.min(min, self.capacity || 1)
-  if (min <= self.messages.length) {
-    const messages = MutableList.takeN(self.messages, max)
-    releaseCapacity(self)
-    return core.exitSucceed(messages)
-  }
+  const messages = self.messages.length > 0
+    ? MutableList.takeN(self.messages, max)
+    : [takeOfferUnsafe(self.state.offers)]
+  releaseCapacity(self)
+  return core.exitSucceed(messages)
 }
 
-const offerRemainingSingle = <A, E>(self: Enqueue<A, E>, message: A) => {
-  return internalEffect.callback<boolean>((resume) => {
-    if (self.state._tag !== "Open") {
-      return resume(exitFalse)
-    }
-    const entry: Queue.OfferEntry<A> = { _tag: "Single", message, resume }
-    self.state.offers.add(entry)
+// Deliver dequeued results in the same fiber step to prevent message loss on interruption.
+const suspendTake: <A, E>(f: () => Effect<A, E>) => Effect<A, E> = core.makePrimitive({
+  op: "QueueTake",
+  [core.evaluate](fiber) {
+    const effect = this[core.args]()
+    return core.isExit(effect) ? (effect as unknown as core.Primitive)[core.evaluate](fiber) : effect
+  }
+})
+
+// Whether a take of at least `min` messages can complete without waiting.
+// A closing queue receives no more messages, so any remainder satisfies `min`.
+const canTake = <A, E>(self: Dequeue<A, E>, min: number): boolean =>
+  self.messages.length >= (self.state._tag === "Closing" ? 1 : Math.min(min, self.capacity || 1)) ||
+  (self.capacity <= 0 && self.state._tag !== "Done" && self.state.offers.size > 0)
+
+// The readiness check and the taker registration run in one step, so no
+// message can arrive between them. Wake-ups resume with void and the caller
+// retries, which keeps the fiber stack flat across spurious wake-ups.
+const awaitTake = <A, E>(self: Dequeue<A, E>, ready: () => boolean) =>
+  internalEffect.callbackNoSignal<void, E>((resume) => {
+    if (self.state._tag === "Done") return resume(self.state.exit)
+    if (ready()) return resume(internalEffect.exitVoid)
+    const taker = { ready, resume }
+    self.state.takers.add(taker)
     return internalEffect.sync(() => {
-      if (self.state._tag === "Open") {
-        self.state.offers.delete(entry)
-      }
+      if (self.state._tag !== "Done") self.state.takers.delete(taker)
     })
+  }, self)
+
+const offerOrWait = <A, E>(self: Enqueue<A, E>, message: A) =>
+  internalEffect.callbackNoSignal<boolean>(
+    (resume) => offerUnsafe(self, message) ? resume(exitTrue) : waitToOffer(self, { _tag: "Single", message, resume }),
+    self
+  )
+
+const waitToOffer = <A, E>(self: Enqueue<A, E>, entry: Queue.OfferEntry<A>) => {
+  if (self.state._tag !== "Open") return resumeUnoffered(entry)
+  const offers = self.state.offers
+  offers.add(entry)
+  return internalEffect.sync(() => {
+    if (self.state._tag === "Done") return
+    offers.delete(entry)
+    if (self.state._tag === "Closing" && offers.size === 0 && self.messages.length === 0) {
+      finalize(self, self.state.exit)
+    }
   })
 }
 
-const offerRemainingArray = <A, E>(self: Enqueue<A, E>, remaining: Array<A>) => {
-  return internalEffect.callback<Array<A>>((resume) => {
-    if (self.state._tag !== "Open") {
-      return resume(core.exitSucceed(remaining))
-    }
-    const entry: Queue.OfferEntry<A> = {
-      _tag: "Array",
-      remaining,
-      offset: 0,
-      resume
-    }
-    self.state.offers.add(entry)
-    return internalEffect.sync(() => {
-      if (self.state._tag === "Open") {
-        self.state.offers.delete(entry)
-      }
-    })
-  })
+const resumeUnoffered = <A>(entry: Queue.OfferEntry<A>) =>
+  entry._tag === "Single"
+    ? entry.resume(exitFalse)
+    : entry.resume(core.exitSucceed(entry.remaining.slice(entry.offset)))
+
+// Reserve a pending message for the consumer before the producer can reenter.
+const takeOfferUnsafe = <A>(offers: Set<Queue.OfferEntry<A>>): A => {
+  const entry = offers.values().next().value!
+  if (entry._tag === "Single") {
+    offers.delete(entry)
+    entry.resume(exitTrue)
+    return entry.message
+  }
+  const message = entry.remaining[entry.offset++]
+  if (entry.offset === entry.remaining.length) {
+    offers.delete(entry)
+    entry.resume(core.exitSucceed([]))
+  }
+  return message
 }
 
 const releaseCapacity = <A, E>(self: Dequeue<A, E>): boolean => {
@@ -1927,44 +2140,37 @@ const releaseCapacity = <A, E>(self: Dequeue<A, E>): boolean => {
       self.state._tag === "Closing" &&
       self.messages.length === 0
     ) {
-      finalize(self, self.state.exit)
+      // A waiter can interrupt the fiber taking the last item. Let the take deliver it first.
+      finalize(self, self.state.exit, true)
       return Pull.isDoneCause(self.state.exit.cause)
     }
     return false
   }
-  let n = self.capacity - self.messages.length
+  // Resuming a producer can synchronously take, offer, or shut down this queue.
   for (const entry of self.state.offers) {
-    if (n === 0) break
+    let n = self.capacity - self.messages.length
+    if (n <= 0) break
     else if (entry._tag === "Single") {
       MutableList.append(self.messages, entry.message)
-      n--
-      entry.resume(exitTrue)
       self.state.offers.delete(entry)
+      entry.resume(exitTrue)
     } else {
       for (; entry.offset < entry.remaining.length; entry.offset++) {
         if (n === 0) return false
         MutableList.append(self.messages, entry.remaining[entry.offset])
         n--
       }
-      entry.resume(core.exitSucceed([]))
       self.state.offers.delete(entry)
+      entry.resume(core.exitSucceed([]))
+    }
+    // The resumed producer may have replaced the state with Done.
+    const state = self.state as Queue.State<A, E>
+    if (state._tag === "Done") {
+      return Pull.isDoneCause(state.exit.cause)
     }
   }
   return false
 }
-
-const awaitTake = <A, E>(self: Dequeue<A, E>) =>
-  internalEffect.callback<void, E>((resume) => {
-    if (self.state._tag === "Done") {
-      return resume(self.state.exit)
-    }
-    self.state.takers.add(resume)
-    return internalEffect.sync(() => {
-      if (self.state._tag !== "Done") {
-        self.state.takers.delete(resume)
-      }
-    })
-  })
 
 const takeAllUnsafe = <A, E>(self: Dequeue<A, E>) => {
   if (self.messages.length > 0) {
@@ -1972,28 +2178,30 @@ const takeAllUnsafe = <A, E>(self: Dequeue<A, E>) => {
     releaseCapacity(self)
     return messages
   } else if (self.state._tag !== "Done" && self.state.offers.size > 0) {
-    self.capacity = 1
-    releaseCapacity(self)
-    self.capacity = 0
-    const messages = [MutableList.take(self.messages)!]
+    const messages = [takeOfferUnsafe(self.state.offers)]
     releaseCapacity(self)
     return messages
   }
   return []
 }
 
-const finalize = <A, E>(self: Enqueue<A, E> | Dequeue<A, E>, exit: Failure<never, E>) => {
+const finalize = <A, E>(self: Enqueue<A, E> | Dequeue<A, E>, exit: Failure<never, E>, deferNotify = false) => {
   if (self.state._tag === "Done") {
     return
   }
   const openState = self.state
   self.state = { _tag: "Done", exit }
-  for (const taker of openState.takers) {
-    taker(exit)
+  if (openState.takers.size === 0 && openState.awaiters.size === 0) return
+  const notify = () => {
+    for (const taker of openState.takers) {
+      taker.resume(exit)
+    }
+    openState.takers.clear()
+    for (const awaiter of openState.awaiters) {
+      awaiter(exit)
+    }
+    openState.awaiters.clear()
   }
-  openState.takers.clear()
-  for (const awaiter of openState.awaiters) {
-    awaiter(exit)
-  }
-  openState.awaiters.clear()
+  if (deferNotify) self.dispatcher.scheduleTask(notify, 0)
+  else notify()
 }

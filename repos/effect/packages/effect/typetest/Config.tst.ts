@@ -2,8 +2,29 @@ import { Config, ConfigProvider, Schema } from "effect"
 import { describe, expect, it } from "tstyche"
 
 describe("Config", () => {
+  it("all checks symbol fields and accepts object type aliases", () => {
+    const key = Symbol()
+    type Fields = {
+      text: Config.Config<string>
+      [key]: Config.Config<number>
+    }
+    const fields: Fields = { text: Config.String("text"), [key]: Config.Number("number") }
+    expect(Config.all(fields)).type.toBe<Config.Config<{ text: string; [key]: number }>>()
+    type IndexedFields = {
+      [key: string]: Config.Config<number>
+    }
+    const indexed: IndexedFields = { value: fields[key] }
+    expect(Config.all(indexed)).type.toBe<Config.Config<{ [key: string]: number }>>()
+    expect(Config.all([fields.text, fields[key]])).type.toBe<Config.Config<[string, number]>>()
+    expect(Config.all(new Set([fields[key]]))).type.toBe<Config.Config<Array<number>>>()
+    expect(Config.all).type.not.toBeCallableWith({ [key]: 42 })
+    expect(Config.all).type.not.toBeCallableWith(42)
+    expect(Config.all).type.not.toBeCallableWith("value")
+    expect(Config.all).type.not.toBeCallableWith({ text: fields.text, [key]: 42 })
+  })
+
   it("literals", () => {
-    const c = Config.literals(["a", "b"])
+    const c = Config.Literals(["a", "b"])
 
     expect(c).type.toBe<Config.Config<"a" | "b">>()
     expect<Config.Success<typeof c>>().type.toBe<"a" | "b">()
@@ -30,19 +51,25 @@ describe("Config", () => {
   })
 
   it("Record", () => {
-    const c = Config.schema(Config.Record(Schema.String, Schema.FiniteFromString))
+    const c = Config.Record(Schema.String, Schema.FiniteFromString)
 
     expect(c).type.toBe<Config.Config<{ readonly [x: string]: number }>>()
+
+    const withPath = Config.Record(Schema.String, Schema.FiniteFromString, "values", { separator: ";" })
+    expect(withPath).type.toBe<Config.Config<{ readonly [x: string]: number }>>()
   })
 
   it("Array", () => {
-    const c = Config.schema(Config.Array(Schema.FiniteFromString))
+    const c = Config.Array(Schema.FiniteFromString)
 
     expect(c).type.toBe<Config.Config<ReadonlyArray<number>>>()
+
+    const withPath = Config.Array(Schema.FiniteFromString, "values", { separator: ";" })
+    expect(withPath).type.toBe<Config.Config<ReadonlyArray<number>>>()
   })
 
   it("parse", () => {
-    const config = Config.string("a")
+    const config = Config.String("a")
     const provider = ConfigProvider.fromUnknown({ a: "value" })
 
     config.parse(provider)

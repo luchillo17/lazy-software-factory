@@ -1,20 +1,32 @@
 // <reference types="@testing-library/jest-dom" />
+import { assert } from "@effect/vitest"
 import { act, render, screen, waitFor } from "@testing-library/react"
 import { Cause, Context, Effect, Latch, Layer } from "effect"
+import * as AsyncResult from "effect/reactivity/AsyncResult"
+import * as Atom from "effect/reactivity/Atom"
+import * as AtomRef from "effect/reactivity/AtomRef"
+import * as AtomRegistry from "effect/reactivity/AtomRegistry"
+import * as Hydration from "effect/reactivity/Hydration"
 import * as Schema from "effect/Schema"
-import * as AsyncResult from "effect/unstable/reactivity/AsyncResult"
-import * as Atom from "effect/unstable/reactivity/Atom"
-import * as AtomRegistry from "effect/unstable/reactivity/AtomRegistry"
-import * as Hydration from "effect/unstable/reactivity/Hydration"
 import * as React from "react"
 import { Suspense } from "react"
+import * as ReactDOMClient from "react-dom/client"
 import { renderToString } from "react-dom/server"
 import { ErrorBoundary } from "react-error-boundary"
 import { beforeEach, describe, expect, it, test, vi } from "vitest"
-import { HydrationBoundary, RegistryContext, RegistryProvider, useAtomSuspense, useAtomValue } from "../src/index.ts"
+import {
+  HydrationBoundary,
+  RegistryContext,
+  RegistryProvider,
+  useAtom,
+  useAtomRef,
+  useAtomSuspense,
+  useAtomValue
+} from "../src/index.ts"
 import * as ScopedAtom from "../src/ScopedAtom.ts"
 
-describe("atom-react", () => {
+// Tests share the DOM and registry.
+describe("atom-react", { concurrent: false }, () => {
   let registry: AtomRegistry.AtomRegistry
 
   beforeEach(() => {
@@ -119,6 +131,47 @@ describe("atom-react", () => {
       expect(screen.getByTestId("value")).toHaveTextContent("20")
     })
 
+    test("initializing an atom that sets another atom does not update other components during render", () => {
+      const count = Atom.make(0)
+      const resource = Atom.make((get) =>
+        Effect.sync(() => {
+          get.set(count, 1)
+          return "ready"
+        })
+      )
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+
+      function Observer() {
+        return <div data-testid="count">{useAtomValue(count)}</div>
+      }
+      function Initializer() {
+        const result = useAtomValue(resource)
+        return <div data-testid="resource">{AsyncResult.getOrElse(result, () => "")}</div>
+      }
+
+      try {
+        const { rerender } = render(
+          <RegistryContext.Provider value={registry}>
+            <Observer />
+          </RegistryContext.Provider>
+        )
+        assert.strictEqual(screen.getByTestId("count").textContent, "0")
+
+        rerender(
+          <RegistryContext.Provider value={registry}>
+            <Observer />
+            <Initializer />
+          </RegistryContext.Provider>
+        )
+
+        assert.strictEqual(screen.getByTestId("count").textContent, "1")
+        assert.strictEqual(screen.getByTestId("resource").textContent, "ready")
+        assert.deepStrictEqual(errors.mock.calls, [])
+      } finally {
+        errors.mockRestore()
+      }
+    })
+
     test("suspense success", () => {
       const atom = Atom.make(Effect.never)
 
@@ -178,6 +231,24 @@ describe("atom-react", () => {
         expect(screen.getByTestId("first-value")).toHaveTextContent("first")
       })
     })
+  })
+
+  test("useAtomRef updates after switching refs", () => {
+    const first = AtomRef.make(0)
+    const second = AtomRef.make(1)
+
+    function TestComponent({ source }: { readonly source: AtomRef.ReadonlyRef<number> }) {
+      return <div data-testid="value">{useAtomRef(source)}</div>
+    }
+
+    const { rerender } = render(<TestComponent source={first} />)
+    rerender(<TestComponent source={second} />)
+
+    act(() => {
+      second.set(0)
+    })
+
+    expect(screen.getByTestId("value")).toHaveTextContent("0")
   })
 
   describe("ScopedAtom", () => {
@@ -288,6 +359,50 @@ describe("atom-react", () => {
       await waitFor(() => {
         expect(screen.getByTestId("value")).toHaveTextContent("1")
       })
+    })
+  })
+
+  describe("RegistryProvider", () => {
+    test("keeps the registry live while hidden by Activity", () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      try {
+        const count = Atom.keepAlive(Atom.make(0))
+        let provided: AtomRegistry.AtomRegistry | undefined
+        const errors: Array<string> = []
+
+        function Counter() {
+          provided = React.useContext(RegistryContext)
+          const [value, setValue] = useAtom(count)
+          return <button onClick={() => setValue(value + 1)}>count:{value}</button>
+        }
+
+        const tree = (
+          <RegistryProvider>
+            <Counter />
+          </RegistryProvider>
+        )
+        function App({ mode }: { readonly mode: "visible" | "hidden" }) {
+          return (
+            <ErrorBoundary fallback={null} onError={(error) => errors.push(String(error))}>
+              <React.Activity mode={mode}>{tree}</React.Activity>
+            </ErrorBoundary>
+          )
+        }
+
+        const { container, rerender, unmount } = render(<App mode="visible" />)
+        act(() => screen.getByRole("button").click())
+        rerender(<App mode="hidden" />)
+        act(() => vi.advanceTimersByTime(600))
+        rerender(<App mode="visible" />)
+        assert.deepStrictEqual(errors, [])
+        assert.strictEqual(container.textContent, "count:1")
+
+        unmount()
+        act(() => vi.advanceTimersByTime(600))
+        assert.throws(() => provided!.get(count), /registry is disposed/)
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 
@@ -454,6 +569,9 @@ describe("atom-react", () => {
       )
 
       expect(screen.getByTestId("value")).toHaveTextContent("Initial")
+      // Hydration starts a client effect while the server effect is still pending.
+      expect(start).toBe(2)
+      expect(stop).toBe(0)
 
       act(() => {
         Effect.runSync(latch.open)
@@ -467,8 +585,44 @@ describe("atom-react", () => {
       }
 
       expect(screen.getByTestId("value")).toHaveTextContent("Success")
-      expect(start).toBe(1)
-      expect(stop).toBe(1)
+      expect(start).toBe(2)
+      expect(stop).toBe(2)
+    })
+
+    test("HydrationBoundary updates existing readers after commit", () => {
+      const count = Atom.make(0).pipe(
+        Atom.serializable({ key: "existing-count", schema: Schema.Number })
+      )
+      const server = AtomRegistry.make()
+      try {
+        server.set(count, 5)
+        const state = Hydration.dehydrate(server)
+
+        function Count({ id }: { id: string }) {
+          return <div data-testid={id}>{useAtomValue(count)}</div>
+        }
+
+        const { rerender } = render(
+          <RegistryContext.Provider value={registry}>
+            <Count id="header" />
+          </RegistryContext.Provider>
+        )
+        assert.strictEqual(screen.getByTestId("header").textContent, "0")
+
+        rerender(
+          <RegistryContext.Provider value={registry}>
+            <Count id="header" />
+            <HydrationBoundary state={state}>
+              <Count id="page" />
+            </HydrationBoundary>
+          </RegistryContext.Provider>
+        )
+
+        assert.strictEqual(screen.getByTestId("header").textContent, "5")
+        assert.strictEqual(screen.getByTestId("page").textContent, "5")
+      } finally {
+        server.dispose()
+      }
     })
 
     test("HydrationBoundary splits new vs existing atoms", () => {
@@ -660,6 +814,129 @@ describe("atom-react", () => {
 
       expect(getCount).toHaveBeenCalled()
       expect(screen.getByText("0")).toBeInTheDocument()
+    })
+
+    it("hydrates a delayed Suspense boundary after the atom changes", async () => {
+      const userAtom = Atom.make("loading")
+
+      // Reading through a selector also covers the selector's server snapshot.
+      // It is inline and returns a new object, so its result must be memoized.
+      function Name({ id }: { id: string }) {
+        const user = useAtomValue(userAtom, (name) => ({ name: name.toUpperCase() }))
+        return <span id={id}>{user.name}</span>
+      }
+
+      const Passthrough = ({ children }: { children?: React.ReactNode }) => <>{children}</>
+
+      function App({ Panel }: { Panel: React.ComponentType<{ children?: React.ReactNode }> }) {
+        return (
+          <div>
+            <Name id="header" />
+            <Suspense fallback={<span>...</span>}>
+              <Panel>
+                <Name id="panel" />
+              </Panel>
+            </Suspense>
+          </div>
+        )
+      }
+
+      const container = document.createElement("div")
+      container.innerHTML = renderToString(
+        <RegistryContext.Provider value={AtomRegistry.make()}>
+          <App Panel={Passthrough} />
+        </RegistryContext.Provider>
+      )
+      document.body.append(container)
+
+      // The panel stays dehydrated until its lazy chunk loads.
+      let loadPanel!: (mod: { default: typeof Passthrough }) => void
+      const LazyPanel = React.lazy(() =>
+        new Promise<{ default: typeof Passthrough }>((resolve) => {
+          loadPanel = resolve
+        })
+      )
+      const recoverableErrors: Array<unknown> = []
+
+      let root!: ReactDOMClient.Root
+      await act(async () => {
+        root = ReactDOMClient.hydrateRoot(
+          container,
+          <RegistryContext.Provider value={registry}>
+            <App Panel={LazyPanel} />
+          </RegistryContext.Provider>,
+          { onRecoverableError: (error) => recoverableErrors.push(error) }
+        )
+      })
+      await act(async () => {
+        registry.set(userAtom, "Alice")
+      })
+      await act(async () => {
+        loadPanel({ default: Passthrough })
+      })
+
+      expect(recoverableErrors).toEqual([])
+      expect(container.innerHTML).toBe(
+        `<div><span id="header">ALICE</span><!--$--><span id="panel">ALICE</span><!--/$--></div>`
+      )
+
+      act(() => root.unmount())
+      container.remove()
+    })
+
+    it("keeps the hydrated value until the last reader unmounts", async () => {
+      const userAtom = Atom.make("loading").pipe(Atom.keepAlive)
+
+      function Name() {
+        return <span>{useAtomValue(userAtom)}</span>
+      }
+
+      const app = (
+        <RegistryContext.Provider value={registry}>
+          <Name />
+        </RegistryContext.Provider>
+      )
+      const html = renderToString(app)
+      const containers = [0, 1, 2].map(() => {
+        const container = document.createElement("div")
+        container.innerHTML = html
+        document.body.append(container)
+        return container
+      })
+      const recoverableErrors: Array<unknown> = []
+      const hydrate = (container: HTMLElement) =>
+        ReactDOMClient.hydrateRoot(container, app, {
+          onRecoverableError: (error) => recoverableErrors.push(error)
+        })
+
+      let first!: ReactDOMClient.Root
+      let second!: ReactDOMClient.Root
+      await act(async () => {
+        first = hydrate(containers[0])
+        second = hydrate(containers[1])
+      })
+      await act(async () => {
+        registry.set(userAtom, "Alice")
+      })
+
+      // The second reader keeps the snapshot locked after the first unmounts.
+      act(() => first.unmount())
+      let third!: ReactDOMClient.Root
+      await act(async () => {
+        third = hydrate(containers[2])
+      })
+
+      expect(recoverableErrors).toEqual([])
+      expect(containers[2].innerHTML).toBe("<span>Alice</span>")
+
+      // Once no reader is subscribed, server renders read the registry again.
+      act(() => {
+        second.unmount()
+        third.unmount()
+      })
+      containers.forEach((container) => container.remove())
+
+      expect(renderToString(app)).toBe("<span>Alice</span>")
     })
   })
 

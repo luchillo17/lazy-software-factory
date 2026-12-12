@@ -9,15 +9,18 @@
  * core operations for reading, setting, updating, and modifying a transactional
  * value while returning a separate result.
  *
+ * @stability stable
  * @since 4.0.0
  */
 import * as Effect from "./Effect.ts"
+import type { TransactionMetaInner } from "./Effect.ts"
 import { dual } from "./Function.ts"
 import { pipeArguments } from "./Pipeable.ts"
 import type { Pipeable } from "./Pipeable.ts"
+import { hasProperty } from "./Predicate.ts"
 import type { NoInfer } from "./Types.ts"
 
-const TypeId = "~effect/transactions/TxRef"
+const TypeId = "~effect/TxRef"
 
 /**
  * TxRef is a transactional value, it can be read and modified within the body of a transaction.
@@ -55,6 +58,7 @@ const TypeId = "~effect/transactions/TxRef"
  * await Effect.runPromise(program) // => 1
  * ```
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -65,6 +69,20 @@ export interface TxRef<in out A> extends Pipeable {
   pending: Map<unknown, () => void>
   value: A
 }
+
+/**
+ * Checks whether a value is a `TxRef`.
+ *
+ * **When to use**
+ *
+ * Use to validate unknown values at runtime boundaries before treating them as
+ * `TxRef` values.
+ *
+ * @stability stable
+ * @category guards
+ * @since 4.1.2
+ */
+export const isTxRef = <A = unknown>(u: unknown): u is TxRef<A> => hasProperty(u, TypeId)
 
 /**
  * Creates a new `TxRef` with the specified initial value.
@@ -95,6 +113,7 @@ export interface TxRef<in out A> extends Pipeable {
  * await Effect.runPromise(program) // => [42, "Bob"]
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -122,6 +141,7 @@ export const make = <A>(initial: A) => Effect.sync(() => makeUnsafe(initial))
  * config.value // => { timeout: 5000, retries: 3 }
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -134,6 +154,16 @@ export const makeUnsafe = <A>(initial: A): TxRef<A> => ({
   version: 0,
   value: initial
 })
+
+const journalEntry = <A>(state: Effect.Transaction["Service"], self: TxRef<A>) => {
+  const journal = (state as TransactionMetaInner).journal
+  let entry = journal.get(self)
+  if (entry === undefined) {
+    entry = { version: self.version, value: self.value, written: false }
+    journal.set(self, entry)
+  }
+  return entry
+}
 
 /**
  * Modifies the value of the `TxRef` using the provided function.
@@ -160,6 +190,7 @@ export const makeUnsafe = <A>(initial: A): TxRef<A> => ({
  * await Effect.runPromise(program) // => [0, 1]
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */
@@ -173,12 +204,10 @@ export const modify: {
   Effect.Transaction.pipe(
     Effect.flatMap((state) =>
       Effect.sync(() => {
-        if (!state.journal.has(self)) {
-          state.journal.set(self, { version: self.version, value: self.value })
-        }
-        const current = state.journal.get(self)!
+        const current = journalEntry(state, self)
         const [returnValue, next] = f(current.value)
         current.value = next
+        current.written = true
         return returnValue
       })
     ),
@@ -211,6 +240,7 @@ export const modify: {
  * await Effect.runPromise(program) // => 20
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */
@@ -248,10 +278,15 @@ export const update: {
  * await Effect.runPromise(program) // => 42
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */
-export const get = <A>(self: TxRef<A>): Effect.Effect<A> => modify(self, (current) => [current, current])
+export const get = <A>(self: TxRef<A>): Effect.Effect<A> =>
+  Effect.Transaction.pipe(
+    Effect.map((state) => journalEntry(state, self).value),
+    Effect.tx
+  )
 
 /**
  * Sets the value of the `TxRef`.
@@ -279,6 +314,7 @@ export const get = <A>(self: TxRef<A>): Effect.Effect<A> => modify(self, (curren
  * await Effect.runPromise(program) // => 100
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */

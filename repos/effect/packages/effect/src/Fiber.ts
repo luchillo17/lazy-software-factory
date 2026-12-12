@@ -5,6 +5,12 @@
  * interrupt one or many fibers, check unknown values, access the current fiber,
  * and attach manually managed fibers to a `Scope` for cleanup.
  *
+ * Waiting on a fiber does not make it a child of the waiting fiber. Interrupting
+ * an observer only stops that wait, but does not change existing ownership:
+ * a child created with `Effect.forkChild` is still interrupted when its parent
+ * exits, whether or not the parent was waiting on it.
+ *
+ * @stability stable
  * @since 2.0.0
  */
 import type * as Arr from "./Array.ts"
@@ -13,12 +19,14 @@ import type { Effect } from "./Effect.ts"
 import type { Exit } from "./Exit.ts"
 import * as effect from "./internal/effect.ts"
 import type { LogLevel } from "./LogLevel.ts"
+import type { FiberRuntimeMetricsService } from "./Metric.ts"
 import type { Pipeable } from "./Pipeable.ts"
 import { hasProperty } from "./Predicate.ts"
 import type { StackFrame } from "./References.ts"
 import type { Scheduler, SchedulerDispatcher } from "./Scheduler.ts"
 import type { Scope } from "./Scope.ts"
-import type { AnySpan } from "./Tracer.ts"
+import type { Supervisor } from "./Supervisor.ts"
+import type { AnySpan, Tracer } from "./Tracer.ts"
 import type { Covariant } from "./Types.ts"
 
 const TypeId = "~effect/Fiber"
@@ -64,6 +72,7 @@ const TypeId = "~effect/Fiber"
  * actual // => Exit.succeed(42)
  * ```
  *
+ * @stability stable
  * @category models
  * @since 2.0.0
  */
@@ -75,15 +84,14 @@ export interface Fiber<out A, out E = never> extends Pipeable {
   readonly getRef: <A>(ref: Context.Reference<A>) => A
   readonly context: Context.Context<never>
   setContext(context: Context.Context<never>): void
-  readonly currentScheduler: Scheduler
+  readonly cache: Fiber.Cache
   readonly currentDispatcher: SchedulerDispatcher
-  readonly currentSpan?: AnySpan | undefined
-  readonly currentLogLevel: LogLevel
-  readonly minimumLogLevel: LogLevel
-  readonly currentStackFrame?: StackFrame | undefined
-  readonly maxOpsBeforeYield: number
-  readonly currentPreventYield: boolean
   readonly addObserver: (cb: (exit: Exit<A, E>) => void) => () => void
+  /**
+   * Requests interruption without waiting for the fiber to finish. Optional
+   * annotations are attached to the `Interrupt` reason as with
+   * {@link interruptAs}, which also waits for the fiber to finish.
+   */
   readonly interruptUnsafe: (
     fiberId?: number | undefined,
     annotations?: Context.Context<never> | undefined
@@ -124,6 +132,7 @@ export interface Fiber<out A, out E = never> extends Pipeable {
  * actual // => 42
  * ```
  *
+ * @stability stable
  * @since 2.0.0
  */
 export declare namespace Fiber {
@@ -155,6 +164,45 @@ export declare namespace Fiber {
     readonly _A: Covariant<A>
     readonly _E: Covariant<E>
   }
+
+  /**
+   * Context-derived values cached for the fiber's current `Context`.
+   *
+   * **When to use**
+   *
+   * Use to read runtime services resolved from the fiber's context, such as
+   * the scheduler, current span, or log levels.
+   *
+   * **Details**
+   *
+   * The cache object is computed once per context cache root and shared by
+   * every fiber running with that root, so it must be treated as immutable.
+   *
+   * @category models
+   * @since 4.0.0
+   */
+  export interface Cache extends CacheExperimental {
+    readonly scheduler: Scheduler
+    readonly tracer: Tracer | undefined
+    readonly tracerContext: Tracer["context"] | undefined
+    readonly tracerEnabled: boolean
+    readonly span: AnySpan | undefined
+    readonly logLevel: LogLevel
+    readonly minimumLogLevel: LogLevel
+    readonly stackFrame: StackFrame | undefined
+    readonly runtimeMetrics: FiberRuntimeMetricsService | undefined
+    readonly maxOpsBeforeYield: number
+    readonly preventYield: boolean
+  }
+}
+
+interface CacheExperimental {
+  /**
+   * The Supervisor installed in the fiber's context, if any.
+   *
+   * @stability experimental
+   */
+  readonly supervisor?: Supervisor | undefined
 }
 
 const await_: <A, E>(self: Fiber<A, E>) => Effect<Exit<A, E>> = effect.fiberAwait
@@ -169,8 +217,10 @@ export {
    *
    * **Details**
    *
-   * The returned Effect always succeeds with an `Exit` describing the fiber's
-   * outcome.
+   * When the wait completes, it succeeds with an `Exit` describing the fiber's
+   * outcome. Interrupting the waiting fiber only stops the wait; it does not
+   * itself interrupt the awaited fiber. Existing parent-child lifetime rules
+   * still apply.
    *
    * **Gotchas**
    *
@@ -191,6 +241,7 @@ export {
    * actual // => Exit.succeed(42)
    * ```
    *
+   * @stability stable
    * @category combinators
    * @since 2.0.0
    */
@@ -206,6 +257,10 @@ export {
  * interruptions.
  *
  * **Details**
+ *
+ * Interrupting the waiting fiber only stops the wait; it does not itself
+ * interrupt the awaited fibers. Existing parent-child lifetime rules still
+ * apply.
  *
  * The returned array is ordered like the input iterable.
  *
@@ -229,6 +284,7 @@ export {
  * actual // => [Exit.succeed(1), Exit.succeed(2)]
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */
@@ -252,6 +308,12 @@ export const awaitAll: <A extends Fiber<any, any>>(
  * Use when you need a forked fiber's failure to fail the current Effect because
  * that fiber is part of the current workflow.
  *
+ * **Details**
+ *
+ * Interrupting the waiting fiber only stops the wait; it does not itself
+ * interrupt the awaited fiber. Existing parent-child lifetime rules still
+ * apply.
+ *
  * **Gotchas**
  *
  * Joining a failed fiber propagates the fiber's Cause. Use {@link await_ await} when
@@ -273,6 +335,7 @@ export const awaitAll: <A extends Fiber<any, any>>(
  *
  * @see {@link await_ await} for inspecting the fiber outcome as an Exit
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */
@@ -288,6 +351,10 @@ export const join: <A, E>(self: Fiber<A, E>) => Effect<A, E> = effect.fiberJoin
  *
  * **Details**
  *
+ * Interrupting the waiting fiber only stops the wait; it does not itself
+ * interrupt the awaited fibers. Existing parent-child lifetime rules still
+ * apply.
+ *
  * If any fiber fails, the returned `Effect` fails with that fiber's cause and
  * stops waiting for additional results. This does not interrupt the remaining
  * fibers.
@@ -299,6 +366,7 @@ export const join: <A, E>(self: Fiber<A, E>) => Effect<A, E> = effect.fiberJoin
  *
  * @see {@link awaitAll} for collecting every fiber outcome as an Exit
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */
@@ -348,6 +416,7 @@ export const joinAll: <A extends Iterable<Fiber<any, any>>>(
  * @see {@link interruptAs} for specifying the interrupting fiber ID
  * @see {@link await_ await} for observing the interrupted fiber's Exit
  *
+ * @stability stable
  * @category interruption
  * @since 2.0.0
  */
@@ -365,11 +434,19 @@ export const interrupt: <A, E>(self: Fiber<A, E>) => Effect<void> = effect.fiber
  * **Details**
  *
  * The returned Effect completes only after the interrupted fiber has completed.
+ * Any supplied annotations are attached to the `Interrupt` reason for this
+ * request. Read them with `Cause.reasonAnnotations`, or use `Cause.annotations`
+ * to read the merged annotations from all reasons in the cause.
  *
  * **Gotchas**
  *
- * The supplied ID affects the recorded interruptor. It does not make
- * interruption synchronous or force uninterruptible regions to stop early.
+ * - The supplied ID identifies the interruptor; it does not force an
+ *   uninterruptible region to stop early. If the fiber finishes in that region
+ *   without receiving the interruption, or has already exited, its exit does
+ *   not contain this request's annotations.
+ * - The runtime preserves caller-supplied keys except for `Cause.StackTrace`
+ *   and `Cause.InterruptorStackTrace`. If you supply either runtime-owned key,
+ *   which value you get is unspecified.
  *
  * **Example** (Interrupting a fiber as another fiber)
  *
@@ -390,6 +467,7 @@ export const interrupt: <A, E>(self: Fiber<A, E>) => Effect<void> = effect.fiber
  *
  * @see {@link interrupt} for using the current fiber as the interruptor
  *
+ * @stability stable
  * @category interruption
  * @since 2.0.0
  */
@@ -441,6 +519,7 @@ export const interruptAs: {
  *
  * @see {@link interruptAllAs} for specifying the interrupting fiber ID
  *
+ * @stability stable
  * @category interruption
  * @since 2.0.0
  */
@@ -488,6 +567,7 @@ export const interruptAll: <A extends Iterable<Fiber<any, any>>>(
  *
  * @see {@link interruptAll} for using the current fiber as the interruptor
  *
+ * @stability stable
  * @category interruption
  * @since 2.0.0
  */
@@ -527,6 +607,7 @@ export const interruptAllAs: {
  * actual // => [true, false, false, false]
  * ```
  *
+ * @stability stable
  * @category guards
  * @since 2.0.0
  */
@@ -562,6 +643,7 @@ export const isFiber = (
  * actual // => true
  * ```
  *
+ * @stability stable
  * @category getters
  * @since 4.0.0
  */
@@ -586,6 +668,7 @@ export const getCurrent: () => Fiber<any, any> | undefined = effect.getCurrentFi
  *
  * @see {@link interrupt} for interrupting and waiting for completion
  *
+ * @stability stable
  * @category resource management
  * @since 4.0.0
  */

@@ -4,11 +4,15 @@ import { describe, expect, it } from "tstyche"
 describe("SchemaRepresentation persisted wire", () => {
   it("exposes exact construction signatures", () => {
     expect(SchemaRepresentation.toRepresentation).type.toBe<
-      (ast: SchemaAST.AST) => SchemaRepresentation.Document
+      (
+        ast: SchemaAST.AST,
+        options?: SchemaRepresentation.ToRepresentationOptions
+      ) => SchemaRepresentation.Document
     >()
     expect(SchemaRepresentation.toRepresentations).type.toBe<
       (
-        asts: readonly [SchemaAST.AST, ...Array<SchemaAST.AST>]
+        asts: readonly [SchemaAST.AST, ...Array<SchemaAST.AST>],
+        options?: SchemaRepresentation.ToRepresentationOptions
       ) => SchemaRepresentation.MultiDocument
     >()
   })
@@ -25,12 +29,6 @@ describe("SchemaRepresentation persisted wire", () => {
   it("wraps a document as a multi-document", () => {
     expect(SchemaRepresentation.toMultiDocument).type.toBe<
       (document: SchemaRepresentation.Document) => SchemaRepresentation.MultiDocument
-    >()
-  })
-
-  it("constructs generated code", () => {
-    expect(SchemaRepresentation.makeCode).type.toBe<
-      (runtime: string, Type: string) => SchemaRepresentation.Code
     >()
   })
 
