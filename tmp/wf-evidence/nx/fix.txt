@@ -1,0 +1,22 @@
+Run present exit 0
+
+> nx run @lazy-software-factory/adw:test
+      Tests  172 passed (172)
+  Cache:             0/1 hit (0%)
+Run warm exit 0
+> nx run @lazy-software-factory/adw:test  [local cache]
+      Tests  172 passed (172)
+  Cache:             1/1 hit (100%)
+Run absent exit 1
+> nx run @lazy-software-factory/adw:test
+ Test Files  6 failed | 23 passed (29)
+      Tests  20 failed | 152 passed (172)
+Run bypass exit 1
+> nx run @lazy-software-factory/adw:test
+ Test Files  6 failed | 23 passed (29)
+      Tests  20 failed | 152 passed (172)
+  Cache:             Skipped (--skip-nx-cache)
+Run restored exit 0
+> nx run @lazy-software-factory/adw:test
+      Tests  172 passed (172)
+  Cache:             Skipped (--skip-nx-cache)

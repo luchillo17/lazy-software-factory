@@ -1,0 +1,436 @@
+{
+  "@lazy-software-factory/adw-worker": {
+    "deps": [],
+    "tasks": {
+      "typecheck": {
+        "inputs": [
+          "production",
+          "^production",
+          {
+            "externalDependencies": [
+              "typescript",
+              "@typescript/native"
+            ]
+          }
+        ],
+        "outputs": null,
+        "cache": true,
+        "dependsOn": [
+          "^build"
+        ]
+      },
+      "build": {
+        "inputs": [
+          "{projectRoot}/package.json",
+          "{projectRoot}/tsconfig.json",
+          "{workspaceRoot}/tsconfig.base.json",
+          "{projectRoot}/tsconfig.lib.json",
+          "{projectRoot}/src/**/*.ts",
+          "!{projectRoot}/src/**/*.test.ts",
+          "!{projectRoot}/src/**/*.spec.ts",
+          "!{projectRoot}/vitest.config.ts",
+          "!{projectRoot}/vitest.config.mts",
+          {
+            "dependentTasksOutputFiles": "**/*.{d.ts,d.cts,d.mts,tsbuildinfo}",
+            "transitive": true
+          },
+          {
+            "fileset": "{projectRoot}/**/*.{d.ts,d.cts,d.mts}",
+            "dependencies": true
+          }
+        ],
+        "outputs": [
+          "{workspaceRoot}/dist/out-tsc/packages/adw-worker/**/*.{d.ts,d.cts,d.mts}",
+          "{workspaceRoot}/dist/out-tsc/packages/adw-worker/**/*.{d.ts,d.cts,d.mts}.map",
+          "{workspaceRoot}/dist/out-tsc/packages/adw-worker/tsconfig.lib.tsbuildinfo"
+        ],
+        "cache": true,
+        "dependsOn": [
+          "^build"
+        ]
+      },
+      "test": {
+        "inputs": [
+          "default",
+          "^production",
+          {
+            "fileset": "{projectRoot}/tsconfig.spec.json",
+            "dependencies": true
+          },
+          {
+            "fileset": "{projectRoot}/tsconfig.storybook.json",
+            "dependencies": true
+          },
+          {
+            "json": "{workspaceRoot}/tsconfig.json",
+            "fields": [
+              "compilerOptions"
+            ]
+          },
+          {
+            "externalDependencies": [
+              "vitest"
+            ]
+          },
+          {
+            "env": "CI"
+          },
+          {
+            "dependentTasksOutputFiles": "**/*.js",
+            "transitive": true
+          }
+        ],
+        "outputs": [
+          "{workspaceRoot}/coverage/packages/adw-worker"
+        ],
+        "cache": true,
+        "dependsOn": null
+      }
+    }
+  },
+  "@lazy-software-factory/adw": {
+    "deps": [
+      "@lazy-software-factory/adw-worker",
+      "@lazy-software-factory/git-host",
+      "@lazy-software-factory/runtime"
+    ],
+    "tasks": {
+      "test-docker": {
+        "inputs": null,
+        "outputs": null,
+        "cache": false,
+        "dependsOn": null
+      },
+      "typecheck": {
+        "inputs": [
+          "production",
+          "^production",
+          {
+            "externalDependencies": [
+              "typescript",
+              "@typescript/native"
+            ]
+          }
+        ],
+        "outputs": null,
+        "cache": true,
+        "dependsOn": [
+          "^build"
+        ]
+      },
+      "build": {
+        "inputs": [
+          "{projectRoot}/package.json",
+          "{projectRoot}/tsconfig.json",
+          "{workspaceRoot}/tsconfig.base.json",
+          "{projectRoot}/tsconfig.lib.json",
+          "{projectRoot}/src/**/*.ts",
+          "!{projectRoot}/src/**/*.test.ts",
+          "!{projectRoot}/src/**/*.spec.ts",
+          "!{projectRoot}/vitest.config.ts",
+          "!{projectRoot}/vitest.config.mts",
+          {
+            "dependentTasksOutputFiles": "**/*.{d.ts,d.cts,d.mts,tsbuildinfo}",
+            "transitive": true
+          },
+          {
+            "fileset": "{projectRoot}/**/*.{d.ts,d.cts,d.mts}",
+            "dependencies": true
+          },
+          "^{projectRoot}/tsconfig.lib.json",
+          "^{projectRoot}/tsconfig.json",
+          "^{projectRoot}/tsconfig.spec.json",
+          {
+            "json": "{workspaceRoot}/packages/runtime/package.json",
+            "fields": [
+              "name",
+              "type",
+              "exports",
+              "imports",
+              "main",
+              "module",
+              "types",
+              "typings",
+              "typesVersions"
+            ],
+            "always": true
+          },
+          {
+            "json": "{workspaceRoot}/packages/git-host/package.json",
+            "fields": [
+              "name",
+              "type",
+              "exports",
+              "imports",
+              "main",
+              "module",
+              "types",
+              "typings",
+              "typesVersions"
+            ],
+            "always": true
+          },
+          {
+            "json": "{workspaceRoot}/packages/adw-worker/package.json",
+            "fields": [
+              "name",
+              "type",
+              "exports",
+              "imports",
+              "main",
+              "module",
+              "types",
+              "typings",
+              "typesVersions"
+            ],
+            "always": true
+          }
+        ],
+        "outputs": [
+          "{workspaceRoot}/dist/out-tsc/packages/adw/**/*.{d.ts,d.cts,d.mts}",
+          "{workspaceRoot}/dist/out-tsc/packages/adw/**/*.{d.ts,d.cts,d.mts}.map",
+          "{workspaceRoot}/dist/out-tsc/packages/adw/tsconfig.lib.tsbuildinfo"
+        ],
+        "cache": true,
+        "dependsOn": [
+          "^build"
+        ]
+      },
+      "test": {
+        "inputs": [
+          "default",
+          "^production",
+          {
+            "fileset": "{projectRoot}/tsconfig.spec.json",
+            "dependencies": true
+          },
+          {
+            "fileset": "{projectRoot}/tsconfig.storybook.json",
+            "dependencies": true
+          },
+          {
+            "json": "{workspaceRoot}/tsconfig.json",
+            "fields": [
+              "compilerOptions"
+            ]
+          },
+          {
+            "externalDependencies": [
+              "vitest"
+            ]
+          },
+          {
+            "env": "CI"
+          },
+          {
+            "dependentTasksOutputFiles": "**/*.js",
+            "transitive": true
+          }
+        ],
+        "outputs": [
+          "{workspaceRoot}/coverage/packages/adw"
+        ],
+        "cache": true,
+        "dependsOn": null
+      }
+    }
+  },
+  "@lazy-software-factory/git-host": {
+    "deps": [],
+    "tasks": {
+      "typecheck": {
+        "inputs": [
+          "production",
+          "^production",
+          {
+            "externalDependencies": [
+              "typescript",
+              "@typescript/native"
+            ]
+          }
+        ],
+        "outputs": null,
+        "cache": true,
+        "dependsOn": [
+          "^build"
+        ]
+      },
+      "build": {
+        "inputs": [
+          "{projectRoot}/package.json",
+          "{projectRoot}/tsconfig.json",
+          "{workspaceRoot}/tsconfig.base.json",
+          "{projectRoot}/tsconfig.lib.json",
+          "{projectRoot}/src/**/*.ts",
+          "!{projectRoot}/src/**/*.test.ts",
+          "!{projectRoot}/src/**/*.spec.ts",
+          "!{projectRoot}/vitest.config.ts",
+          "!{projectRoot}/vitest.config.mts",
+          {
+            "dependentTasksOutputFiles": "**/*.{d.ts,d.cts,d.mts,tsbuildinfo}",
+            "transitive": true
+          },
+          {
+            "fileset": "{projectRoot}/**/*.{d.ts,d.cts,d.mts}",
+            "dependencies": true
+          }
+        ],
+        "outputs": [
+          "{workspaceRoot}/dist/out-tsc/packages/git-host/**/*.{d.ts,d.cts,d.mts}",
+          "{workspaceRoot}/dist/out-tsc/packages/git-host/**/*.{d.ts,d.cts,d.mts}.map",
+          "{workspaceRoot}/dist/out-tsc/packages/git-host/tsconfig.lib.tsbuildinfo"
+        ],
+        "cache": true,
+        "dependsOn": [
+          "^build"
+        ]
+      },
+      "test": {
+        "inputs": [
+          "default",
+          "^production",
+          {
+            "fileset": "{projectRoot}/tsconfig.spec.json",
+            "dependencies": true
+          },
+          {
+            "fileset": "{projectRoot}/tsconfig.storybook.json",
+            "dependencies": true
+          },
+          {
+            "json": "{workspaceRoot}/tsconfig.json",
+            "fields": [
+              "compilerOptions"
+            ]
+          },
+          {
+            "externalDependencies": [
+              "vitest"
+            ]
+          },
+          {
+            "env": "CI"
+          },
+          {
+            "dependentTasksOutputFiles": "**/*.js",
+            "transitive": true
+          }
+        ],
+        "outputs": [
+          "{workspaceRoot}/coverage/packages/git-host"
+        ],
+        "cache": true,
+        "dependsOn": null
+      }
+    }
+  },
+  "@lazy-software-factory/runtime": {
+    "deps": [
+      "@lazy-software-factory/adw-worker"
+    ],
+    "tasks": {
+      "typecheck": {
+        "inputs": [
+          "production",
+          "^production",
+          {
+            "externalDependencies": [
+              "typescript",
+              "@typescript/native"
+            ]
+          }
+        ],
+        "outputs": null,
+        "cache": true,
+        "dependsOn": [
+          "^build"
+        ]
+      },
+      "build": {
+        "inputs": [
+          "{projectRoot}/package.json",
+          "{projectRoot}/tsconfig.json",
+          "{workspaceRoot}/tsconfig.base.json",
+          "{projectRoot}/tsconfig.lib.json",
+          "{projectRoot}/src/**/*.ts",
+          "!{projectRoot}/src/**/*.test.ts",
+          "!{projectRoot}/src/**/*.spec.ts",
+          "!{projectRoot}/vitest.config.ts",
+          "!{projectRoot}/vitest.config.mts",
+          {
+            "dependentTasksOutputFiles": "**/*.{d.ts,d.cts,d.mts,tsbuildinfo}",
+            "transitive": true
+          },
+          {
+            "fileset": "{projectRoot}/**/*.{d.ts,d.cts,d.mts}",
+            "dependencies": true
+          },
+          "^{projectRoot}/tsconfig.lib.json",
+          "^{projectRoot}/tsconfig.json",
+          "^{projectRoot}/tsconfig.spec.json",
+          {
+            "json": "{workspaceRoot}/packages/adw-worker/package.json",
+            "fields": [
+              "name",
+              "type",
+              "exports",
+              "imports",
+              "main",
+              "module",
+              "types",
+              "typings",
+              "typesVersions"
+            ],
+            "always": true
+          }
+        ],
+        "outputs": [
+          "{workspaceRoot}/dist/out-tsc/packages/runtime/**/*.{d.ts,d.cts,d.mts}",
+          "{workspaceRoot}/dist/out-tsc/packages/runtime/**/*.{d.ts,d.cts,d.mts}.map",
+          "{workspaceRoot}/dist/out-tsc/packages/runtime/tsconfig.lib.tsbuildinfo"
+        ],
+        "cache": true,
+        "dependsOn": [
+          "^build"
+        ]
+      },
+      "test": {
+        "inputs": [
+          "default",
+          "^production",
+          {
+            "fileset": "{projectRoot}/tsconfig.spec.json",
+            "dependencies": true
+          },
+          {
+            "fileset": "{projectRoot}/tsconfig.storybook.json",
+            "dependencies": true
+          },
+          {
+            "json": "{workspaceRoot}/tsconfig.json",
+            "fields": [
+              "compilerOptions"
+            ]
+          },
+          {
+            "externalDependencies": [
+              "vitest"
+            ]
+          },
+          {
+            "env": "CI"
+          },
+          {
+            "dependentTasksOutputFiles": "**/*.js",
+            "transitive": true
+          }
+        ],
+        "outputs": [
+          "{workspaceRoot}/coverage/packages/runtime"
+        ],
+        "cache": true,
+        "dependsOn": null
+      }
+    }
+  }
+}

@@ -1,0 +1,127 @@
+sqlite/coarse
+start intake A
+start intake B
+start A suspended, B complete, exit
+reply A still suspended, B still complete
+reply caller rejected obsolete decision A-v1
+reply delivered A-v2
+reply delivered A-v2
+reply Build r1
+reply Test r1
+reply Review r1 fail
+reply correct r2
+reply Test r2
+reply exit before Test result
+ship Build r1
+ship Test r1
+ship Review r1 fail
+ship correct r2
+ship Test r2
+ship Review r2 pass
+ship Ship entered
+ship created PR 1, exit before receipt
+recover Build r1
+recover Test r1
+recover Review r1 fail
+recover correct r2
+recover Test r2
+recover Review r2 pass
+recover Ship entered
+recover found PR 1
+recover A complete PR-1
+verify A complete PR-1
+sqlite/step
+start intake A
+start intake B
+start A suspended, B complete, exit
+reply A still suspended, B still complete
+reply caller rejected obsolete decision A-v1
+reply delivered A-v2
+reply delivered A-v2
+reply Build r1
+reply Test r1
+reply Review r1 fail
+reply correct r2
+reply Test r2
+reply exit before Test result
+ship Test r2
+ship Review r2 pass
+ship Ship entered
+ship created PR 1, exit before receipt
+recover Ship entered
+recover found PR 1
+recover A complete PR-1
+verify A complete PR-1
+sqlite/hybrid
+start intake A
+start intake B
+start A suspended, B complete, exit
+reply A still suspended, B still complete
+reply caller rejected obsolete decision A-v1
+reply delivered A-v2
+reply delivered A-v2
+reply Build r1
+reply Test r1
+reply Review r1 fail
+reply correct r2
+reply Test r2
+reply exit before Test result
+ship Build r1
+ship Test r1
+ship Review r1 fail
+ship correct r2
+ship Test r2
+ship Review r2 pass
+ship Ship entered
+ship created PR 1, exit before receipt
+recover Ship entered
+recover found PR 1
+recover A complete PR-1
+verify A complete PR-1
+memory/step
+start intake A
+start intake B
+start A suspended, B complete, exit
+reply A and B absent
+reply resubmit A and redeliver decision
+reply intake A
+reply caller rejected obsolete decision A-v1
+reply delivered A-v2
+reply delivered A-v2
+reply Build r1
+reply Test r1
+reply Review r1 fail
+reply correct r2
+reply Test r2
+reply exit before Test result
+ship A and B absent
+ship resubmit A and redeliver decision
+ship intake A
+ship caller rejected obsolete decision A-v1
+ship delivered A-v2
+ship delivered A-v2
+ship Build r1
+ship Test r1
+ship Review r1 fail
+ship correct r2
+ship Test r2
+ship Review r2 pass
+ship Ship entered
+ship created PR 1, exit before receipt
+recover A and B absent
+recover resubmit A and redeliver decision
+recover intake A
+recover caller rejected obsolete decision A-v1
+recover delivered A-v2
+recover delivered A-v2
+recover Build r1
+recover Test r1
+recover Review r1 fail
+recover correct r2
+recover Test r2
+recover Review r2 pass
+recover Ship entered
+recover found PR 1
+recover A complete PR-1
+verify A and B absent
+PASS

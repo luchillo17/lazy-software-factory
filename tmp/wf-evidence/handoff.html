@@ -1,0 +1,76 @@
+<!doctype html><html lang="en"><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Who owns a Review?</title>
+<style>
+body{font:16px/1.5 system-ui;background:#f4f6f8;color:#172637;margin:4vh auto;max-width:940px;padding:0 4vw}h1{font-size:clamp(2rem,6vw,3.5rem);letter-spacing:-.045em;line-height:1.1;margin:.3em 0}
+small,b{color:#066258}h2{font-size:1.15rem;margin:.5rem 0}section,article{background:white;border:1px solid #d8dfe4;border-radius:14px;padding:1.1rem;margin:.6rem 0}
+button{cursor:pointer;font:inherit;font-size:.93rem;border:1px solid #b7c5c9;background:white;border-radius:7px;padding:.45em .85em;margin:3px}
+button:hover,button:focus-visible{outline:2px solid #078779}button[aria-pressed=true],#next{background:#066258;color:white}#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(265px,1fr));gap:.6rem}dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:.35rem}dd{margin:0;text-align:right}dt{color:#526171}output{display:block;background:#daeae8;padding:12px;border-radius:8px}p{max-width:73ch}
+</style>
+<small>LAZY SOFTWARE FACTORY &nbsp; / &nbsp; OFFLINE PROTOTYPE</small>
+<h1>Who owns a Review?</h1>
+<p>Can a pending request survive a lost session without giving its replacement the old session’s authority? Both Organizations use the same repository, Factory name, assignment number and Review role. One person is an administrator in Cedar and a reviewer in Elm.</p>
+<section><nav id="choices"></nav><p id="why"></p><button id="next"></button><button id="reset">Reset</button></section>
+<output id="event" aria-live="polite"></output><div id="cards"></div>
+<section><h2>Try another event</h2><div id="all"></div></section>
+<small>This model treats identity as verified and simulates restart by reloading a snapshot. Both panels are visible for comparison. No real account, worker or money is involved.</small>
+<script id="model">
+function initial(){
+ const record=()=>({revision:'A',generation:1,active:true,member:true,inbox:'Waiting',approved:false,wakes:0,charged:0,receipts:[],cancelled:false})
+ return {Cedar:record(),Elm:record(),event:'Both requests are waiting for Review.'}
+}
+const actions={
+ expire:'Expire Cedar session',replace:'Assign new reviewer',old:'Reply from first session',reply:'Reply for current revision',replay:'Replay accepted reply',revise:'Publish B',stale:'Approve A',approve:'Approve current revision',cross:'Send Cedar reply to Elm',elm:'Review in Elm',deny:'Approve as Elm reviewer',revoke:'Revoke Cedar membership',restart:'Reload snapshot',cancel:'Cancel Cedar work'
+}
+function transition(state,action){
+ const s=structuredClone(state), key=['cross','elm','deny'].includes(action)?'Elm':'Cedar', r=s[key]
+ const end=event=>({...s,event})
+ if(action==='restart')return JSON.parse(JSON.stringify(end('Snapshot restored. No dispatch or charge.')))
+ if(action==='cross')return end('Denied before lookup. Cedar authority cannot address Elm.')
+ if(action==='deny')return end('Denied. Elm grants Review only.')
+ if(!r.member)return end('Denied. Membership revoked.')
+ if(r.cancelled)return end('Closed. No further delivery.')
+ switch(action){
+ case 'cancel':r.cancelled=true;r.active=false;r.inbox='Cancelled';r.approved=false;return end('Cancelled. History retained.')
+ case 'revoke':r.member=false;r.active=false;r.approved=false;r.inbox='On hold';return end('Access revoked. Hold pending work for another authorized operator.')
+ case 'expire':r.active=false;return end('Session expired. The assignment retains its inbox.')
+ case 'replace':r.active=true;r.generation++;return end('New session inherits the request. Old replies are fenced out.')
+ case 'revise':if(r.revision==='B')return end('B is already current.');r.revision='B';r.approved=false;r.inbox='Waiting';return end('Review and approval for A cannot advance B.')
+ case 'stale':if(r.revision!=='A')return end('Denied. A is obsolete.')
+ case 'approve':if(r.inbox!=='Reviewed')return end('Needs current Review.');r.approved=true;return end('Operator accepted this revision. Merge remains separate.')
+ }
+ if(!r.active)return end('Session inactive. Keep pending work.')
+ const receipt=action==='replay'?r.receipts.at(-1):{session:action==='old'?1:r.generation,revision:action==='old'?'A':r.revision}
+ if(!receipt)return end('No receipt to replay.')
+ if(receipt.session!==r.generation||receipt.revision!==r.revision)return end('Stale session or revision. No delivery.')
+ if(r.inbox==='Reviewed')return end('Already acted on. No new wake or charge.')
+ r.inbox='Reviewed';r.receipts.push(receipt);r.wakes++;r.charged++
+ return end(key+' accepted one Review. One synthetic follow-up scheduled.')
+}
+const paths=[
+ ['Replacement','The unanswered request survives. Only the successor can answer.',['expire','restart','replace','old','reply','replay']],
+ ['Revision change','An approval expires when a new revision arrives.',['reply','approve','revise','stale','replay','reply','approve']],
+ ['Isolation','Use both Organizations, then replay after a restart. Elm can Review but cannot approve.',['reply','cross','elm','deny','restart','cross','replay']],
+ ['Revocation','This proposal holds work and denies further use of revoked authority.',['reply','approve','revoke','restart','approve','reply']],
+ ['Cancellation','Late replies cannot reopen a cancelled assignment.',['expire','cancel','restart','old','replace']]]
+</script><script>
+const el=id=>document.getElementById(id)
+let s,idx,step
+function draw(){
+ el('event').textContent=s.event
+ el('cards').innerHTML=['Cedar','Elm'].map(k=>{
+ const r=s[k]
+ const data={'Work':'Delivery / 17 · '+r.revision,Session:r.generation+(r.active?' · active':' · inactive'),Membership:r.member?(k==='Elm'?'Reviewer':'Administrator'):'Revoked',Inbox:r.inbox,'Operator approval':r.approved?r.revision:'None','Accepted replies':r.receipts.map(a=>a.revision+' / session '+a.session).join(', ')||'None','Follow-ups':r.wakes,'Synthetic units':r.charged}
+ return '<article><h2>'+k+'</h2><dl>'+Object.entries(data).map(([a,b])=>'<dt>'+a+'</dt><dd>'+b+'</dd>').join('')+'</dl></article>'}).join('')
+ const p=paths[idx]
+ el('why').textContent=p[1]
+ el('next').textContent=step===p[2].length?'Replay scenario':(step+1)+' / '+p[2].length+' · '+actions[p[2][step]]
+ Array.from(el('choices').children).forEach((b,i)=>b.setAttribute('aria-pressed',String(i===idx)))
+}
+function choose(i){idx=i;step=0;s=initial();draw()}
+function button(host,label,fn){const b=document.createElement('button');b.textContent=label;b.onclick=fn;el(host).append(b)}
+paths.forEach(([name],i)=>button('choices',name,()=>choose(i)))
+Object.entries(actions).forEach(([key,label])=>button('all',label,()=>{s=transition(s,key);draw()}))
+el('reset').onclick=()=>choose(idx)
+el('next').onclick=()=>{if(step===paths[idx][2].length)return choose(idx);s=transition(s,paths[idx][2][step++]);draw()}
+choose(0)
+</script></html>
