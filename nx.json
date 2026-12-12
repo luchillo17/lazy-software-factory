@@ -9,11 +9,15 @@
       "!{projectRoot}/vitest.config.[jt]s",
       "!{projectRoot}/vitest.config.[cm]ts"
     ],
-    "sharedGlobals": []
+    "sharedGlobals": [
+      "{workspaceRoot}/tsconfig.base.json",
+      "{workspaceRoot}/pnpm-lock.yaml"
+    ]
   },
   "targetDefaults": {
     "typecheck": {
-      "cache": true
+      "cache": true,
+      "dependsOn": ["^build"]
     },
     "test": {
       "cache": true
@@ -49,5 +53,8 @@
         "ciTargetName": "test-ci"
       }
     }
-  ]
+  ],
+  "affected": {
+    "legacy": true
+  }
 }
