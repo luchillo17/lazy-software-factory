@@ -14,7 +14,7 @@ import {
 import { AdwStatus } from "./enums.ts";
 import { GitHost, GitHostError } from "./git-host.ts";
 import { reviewPassFixture } from "./review-pass-fixture.ts";
-import { runMinimalAdw } from "./run-minimal-adw.ts";
+import { runMinimalAdwGraph } from "./run-minimal-adw-graph.ts";
 import { submitReviewPassViaTools } from "./review-tool-test-helpers.ts";
 import { AdwTestCommands } from "./test-commands.ts";
 import { WorkspaceProvision } from "./workspace-provision.ts";
@@ -28,6 +28,7 @@ const greenAgents = Layer.mergeAll(
   Layer.succeed(
     SandboxProvider,
     SandboxProvider.of({
+      acquire: () => Effect.die("acquire unused in graph test"),
       create: () =>
         Effect.succeed({
           id: "sandbox-1",
@@ -66,7 +67,7 @@ const greenAgents = Layer.mergeAll(
   AdwSchemaResumeCap.Default
 );
 
-describe("runMinimalAdw Ship → ready_for_pr", () => {
+describe("runMinimalAdwGraph Ship → ready_for_pr", () => {
   it.effect("push failure yields ready_for_pr without spending attempts", () =>
     Effect.gen(function* () {
       const buildResumes = yield* Ref.make(0);
@@ -105,10 +106,12 @@ describe("runMinimalAdw Ship → ready_for_pr", () => {
           push: () =>
             Effect.fail(new GitHostError({ message: "gh not available" })),
           openPullRequest: () => Effect.die("PR must not run after push fail"),
+          remoteBranchExists: () => Effect.succeed(false),
+          findOpenPullRequest: () => Effect.succeed(null),
         })
       );
 
-      const result = yield* runMinimalAdw({
+      const result = yield* runMinimalAdwGraph({
         ticketId: "T-SHIP",
         prompt: "work",
       }).pipe(
@@ -138,10 +141,12 @@ describe("runMinimalAdw Ship → ready_for_pr", () => {
           push: () => Ref.set(pushed, true),
           openPullRequest: () =>
             Effect.fail(new GitHostError({ message: "cannot open PR" })),
+          remoteBranchExists: () => Effect.succeed(false),
+          findOpenPullRequest: () => Effect.succeed(null),
         })
       );
 
-      const result = yield* runMinimalAdw({
+      const result = yield* runMinimalAdwGraph({
         ticketId: "T-PR",
         prompt: "work",
       }).pipe(Effect.provide(Layer.mergeAll(greenAgents, gitLayer)));
@@ -185,10 +190,12 @@ describe("runMinimalAdw Ship → ready_for_pr", () => {
               yield* Ref.set(opened, { title: opts.title, body: opts.body });
               return { url: "https://example.test/pr/9" };
             }),
+          remoteBranchExists: () => Effect.succeed(false),
+          findOpenPullRequest: () => Effect.succeed(null),
         })
       );
 
-      const result = yield* runMinimalAdw({
+      const result = yield* runMinimalAdwGraph({
         ticketId: "T-OK",
         prompt: "work",
       }).pipe(
@@ -219,10 +226,12 @@ describe("runMinimalAdw Ship → ready_for_pr", () => {
               yield* Ref.update(steps, (s) => [...s, "pr"]);
               return { url: "https://example.test/pr/10" };
             }),
+          remoteBranchExists: () => Effect.succeed(false),
+          findOpenPullRequest: () => Effect.succeed(null),
         })
       );
 
-      const result = yield* runMinimalAdw({
+      const result = yield* runMinimalAdwGraph({
         ticketId: "T-ORDER",
         prompt: "work",
       }).pipe(Effect.provide(Layer.mergeAll(greenAgents, gitLayer)));
@@ -244,16 +253,21 @@ describe("runMinimalAdw Ship → ready_for_pr", () => {
           clone: () => Effect.void,
           push: () => Ref.set(pushed, true),
           openPullRequest: () => Effect.die("unused"),
+          remoteBranchExists: () => Effect.succeed(false),
+          findOpenPullRequest: () => Effect.succeed(null),
         })
       );
 
-      const result = yield* runMinimalAdw({
+      const result = yield* runMinimalAdwGraph({
         ticketId: "T-COMMIT",
         prompt: "work",
       }).pipe(Effect.provide(Layer.mergeAll(greenAgents, gitLayer)));
 
       assert.strictEqual(result.status, AdwStatus.ReadyForPr);
-      assert.strictEqual(result.detail, "Ship commit failed");
+      assert.include(
+        result.detail,
+        "Ship commit failed: GitHostError: commit failed"
+      );
       assert.isFalse(yield* Ref.get(pushed));
     })
   );

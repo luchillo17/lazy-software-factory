@@ -6,10 +6,12 @@ The short version: `export CURSOR_API_KEY=cursor_...` and `Agent.create({ apiKey
 
 The SDK accepts two key kinds; both work for local and cloud.
 
+
 | Key kind                 | Minted at                                                                              | When you'd use it                                                         |
 | ------------------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
 | User API key             | [https://cursor.com/dashboard/cloud-agents](https://cursor.com/dashboard/cloud-agents) | Dev tools, personal scripts, running as a specific user                   |
 | Team service-account key | Team Settings → Service accounts                                                       | Shared CI, backend services, anywhere a real person shouldn't own the key |
+
 
 Both sit in the same `apiKey` / `CURSOR_API_KEY` slot — no second-class citizen. The token format is the same; you can't tell them apart by inspection.
 
@@ -47,14 +49,13 @@ A slightly more polite pattern:
 ```typescript
 const apiKey = process.env.CURSOR_API_KEY;
 if (!apiKey) {
-  console.error(
-    "Missing CURSOR_API_KEY. Mint one at https://cursor.com/dashboard/cloud-agents."
-  );
+  console.error("Missing CURSOR_API_KEY. Mint one at https://cursor.com/dashboard/cloud-agents.");
   process.exit(1);
 }
 ```
 
 ## Symptoms of bad auth
+
 
 | Symptom                                                  | Diagnosis                                                                      |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -64,6 +65,7 @@ if (!apiKey) {
 | Cloud run errors with `ERROR_GITHUB_NO_USER_CREDENTIALS` | Caller doesn't have a GitHub connection to the target repo                     |
 | Works locally, 401s in CI                                | Env var isn't making it into the CI job (quoting, secret scoping, scope, etc.) |
 | Intermittent 401s                                        | Almost always a key rotation issue or two conflicting `CURSOR_API_KEY` values  |
+
 
 ### `ERROR_GITHUB_NO_USER_CREDENTIALS` is not a code bug
 
@@ -82,8 +84,8 @@ For service-account keys, the service account needs GitHub access configured jus
 Totally supported — each `Agent.create` / `Agent.prompt` call is independent. Pass `apiKey` explicitly so you don't accidentally fall back to an env var the caller wasn't thinking about:
 
 ```typescript
-const userAgent = Agent.create({ apiKey: userKey /* ... */ });
-const botAgent = Agent.create({ apiKey: botKey /* ... */ });
+const userAgent  = Agent.create({ apiKey: userKey,  /* ... */ });
+const botAgent   = Agent.create({ apiKey: botKey,   /* ... */ });
 ```
 
 ## Local development
@@ -114,3 +116,4 @@ For anything that isn't a personal dev script:
 3. Mint a key for it and store the key in your secrets manager.
 4. If the integration spawns cloud agents, link GitHub for the service account (not the operator's personal account).
 5. Monitor usage against the service account — per-caller attribution is what you lose if everything is running under one key.
+

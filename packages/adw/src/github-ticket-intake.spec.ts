@@ -67,6 +67,58 @@ describe("GitHub TicketIntake adapter", () => {
     })
   );
 
+  it.effect(
+    "uses the clone target for numeric issues and rejects mismatched remotes before calling gh",
+    () =>
+      Effect.gen(function* () {
+        const calls: Array<readonly string[]> = [];
+        const cli = Layer.succeed(
+          GhRunner,
+          GhRunner.of({
+            run: ({ args }) => {
+              calls.push(args);
+              return Effect.succeed({
+                exitCode: 0,
+                stderr: "",
+                stdout: issueJson({
+                  number: 12,
+                  title: "Remote",
+                  body: "",
+                  labels: [ReadyTicketLabel.ReadyForAgent],
+                }),
+              });
+            },
+          })
+        );
+        const intake = yield* TicketIntake.pipe(
+          Effect.provide(GitHubTicketIntake.pipe(Layer.provide(cli)))
+        );
+        const options = {
+          repoUrl: "https://github.com/owner/target.git",
+          cwd: "/unrelated",
+        };
+        yield* intake.loadReadyTicket("#12", options);
+        yield* intake.loadReadyTicket("12", {
+          repoUrl: "git@github.com:owner/target.git",
+        });
+        const mismatch = yield* intake
+          .loadReadyTicket("https://github.com/owner/other/issues/12", options)
+          .pipe(Effect.flip);
+        assert.include(mismatch.message, "do not match");
+        const invalid = yield* intake
+          .loadReadyTicket("12", { repoUrl: "https://example.test/org/repo" })
+          .pipe(Effect.flip);
+        assert.include(invalid.message, "GitHub repository");
+        assert.deepStrictEqual(
+          calls.map((args) => args.slice(-2)),
+          [
+            ["-R", "owner/target"],
+            ["-R", "owner/target"],
+          ]
+        );
+      })
+  );
+
   it.effect("accepts #N ref without -R", () =>
     Effect.gen(function* () {
       const calls = yield* Ref.make<

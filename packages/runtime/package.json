@@ -4,7 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./sandbox": "./src/sandbox.ts",
+    "./sandbox-provider": "./src/sandbox-provider.ts",
+    "./agent-provider": "./src/agent-provider.ts",
+    "./errors": "./src/errors.ts"
   },
   "nx": {
     "tags": [
@@ -15,13 +19,14 @@
     "projectType": "library"
   },
   "dependencies": {
-    "@cursor/sdk": "1.0.30",
-    "@effect/platform-node": "4.0.0-beta.106",
-    "effect": "4.0.0-beta.106"
+    "@cursor/sdk": "1.6.0",
+    "@effect/platform-node": "4.2.1",
+    "@lazy-software-factory/adw-worker": "workspace:*",
+    "effect": "4.2.1"
   },
   "devDependencies": {
-    "@effect/vitest": "4.0.0-beta.106",
-    "@types/node": "^24.13.3",
-    "typescript": "^6.0.3"
+    "@effect/vitest": "4.2.1",
+    "@types/node": "^26.6.12",
+    "@typescript/native": "npm:typescript@7.0.2"
   }
 }

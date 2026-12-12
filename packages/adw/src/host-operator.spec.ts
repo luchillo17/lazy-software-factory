@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import {
   hostOperatorArgsFromFlags,
   hostOperatorFsLayer,
   HostOperatorParseError,
+  hostTsxLoaderUrl,
   loadHostDotEnv,
   mergeHostOperatorEnv,
   prepareAdwHostArgv,
@@ -24,6 +26,20 @@ import { TicketIntake } from "./ticket-intake.ts";
 const emptyEnv = {};
 
 describe("host operator entry", () => {
+  it("loads tsx from a foreign working directory", () => {
+    const dir = mkdtempSync(join(tmpdir(), "adw loader "));
+    try {
+      const output = execFileSync(
+        process.execPath,
+        ["--import", hostTsxLoaderUrl, "--eval", "console.log('loaded')"],
+        { cwd: dir, encoding: "utf8" }
+      );
+      assert.strictEqual(output.trim(), "loaded");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("hostOperatorArgsFromFlags reads flags", () => {
     const parsed = hostOperatorArgsFromFlags(
       {
@@ -78,11 +94,16 @@ describe("host operator entry", () => {
         const fakeIntake = Layer.succeed(
           TicketIntake,
           TicketIntake.of({
-            loadReadyTicket: (ref) =>
-              Effect.succeed({
+            loadReadyTicket: (ref, options) => {
+              assert.strictEqual(
+                options?.repoUrl,
+                "https://example.test/r.git"
+              );
+              return Effect.succeed({
                 ticketId: ref,
-                prompt: `# Issue ${ref}\n\nbody`,
-              }),
+                prompt: "# Issue " + ref + "\n\nbody",
+              });
+            },
           })
         );
 
@@ -123,10 +144,12 @@ describe("host operator entry", () => {
           status: AdwStatus.Shipped,
           prUrl: "https://example.test/pr/1",
           sandboxId: "sbx",
+          buildSessionId: "build-1",
+          reviewSessionId: "review-1",
         });
         assert.strictEqual(
           line,
-          "status=shipped ticket=T-1 pr=https://example.test/pr/1 sandbox=sbx"
+          "status=shipped ticket=T-1 pr=https://example.test/pr/1 sandbox=sbx buildSession=build-1 reviewSession=review-1"
         );
         assert.isFalse(line.toLowerCase().includes("token"));
         assert.isFalse(line.toLowerCase().includes("api_key"));

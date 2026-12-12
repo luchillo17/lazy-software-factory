@@ -22,7 +22,7 @@ export interface TicketIntakeService {
    */
   readonly loadReadyTicket: (
     ref: string,
-    options?: { readonly cwd?: string }
+    options?: { readonly cwd?: string; readonly repoUrl?: string }
   ) => Effect.Effect<ReadyTicket, TicketIntakeError>;
 }
 

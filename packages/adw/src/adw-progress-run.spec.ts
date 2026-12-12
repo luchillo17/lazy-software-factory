@@ -14,13 +14,22 @@ import {
 } from "./attempt-caps.ts";
 import { AdwStatus } from "./enums.ts";
 import { GitHost } from "./git-host.ts";
+import { stubGitHost } from "./git-host-stub.ts";
 import { monorepoRoot } from "./monorepo-root.ts";
-import { runMinimalAdw } from "./run-minimal-adw.ts";
+import { runMinimalAdwGraph } from "./run-minimal-adw-graph.ts";
 import { submitReviewPassViaTools } from "./review-tool-test-helpers.ts";
 import { AdwTestCommands } from "./test-commands.ts";
 import { WorkspaceProvision } from "./workspace-provision.ts";
 
-describe("runMinimalAdw progress events", () => {
+const gitHostLayer = Layer.succeed(
+  GitHost,
+  stubGitHost({
+    push: () => Effect.void,
+    openPullRequest: () => Effect.succeed({ url: "https://example.test/pr/1" }),
+  })
+);
+
+describe("runMinimalAdwGraph progress events", () => {
   it.effect("emits step enter/result through Effect Logger on happy path", () =>
     Effect.gen(function* () {
       const lines: string[] = [];
@@ -28,11 +37,12 @@ describe("runMinimalAdw progress events", () => {
       const fakeSandboxLayer = Layer.succeed(
         SandboxProvider,
         SandboxProvider.of({
+          acquire: () => Effect.die("acquire unused in graph test"),
           create: () =>
             Effect.succeed({
               id: "sandbox-1",
               cwd: monorepoRoot,
-              exec: (command, args = []) => {
+              exec: ({ command, argv: args = [] }) => {
                 if (command === "git" && args[0] === "rev-parse") {
                   return Effect.succeed({
                     exitCode: 0,
@@ -47,6 +57,13 @@ describe("runMinimalAdw progress events", () => {
                     stderr: "",
                   });
                 }
+                if (command === "cat" && args[0] === "package.json") {
+                  return Effect.succeed({
+                    exitCode: 0,
+                    stdout: JSON.stringify({ packageManager: "pnpm@9.0.0" }),
+                    stderr: "",
+                  });
+                }
                 if (command === "test" && args[0] === "-f") {
                   return Effect.succeed({
                     exitCode: args[1] === "pnpm-lock.yaml" ? 0 : 1,
@@ -54,7 +71,7 @@ describe("runMinimalAdw progress events", () => {
                     stderr: "",
                   });
                 }
-                if (command === "pnpm") {
+                if (command === "corepack" || command === "pnpm") {
                   return Effect.succeed({
                     exitCode: 0,
                     stdout: "",
@@ -72,7 +89,7 @@ describe("runMinimalAdw progress events", () => {
         })
       );
 
-      const result = yield* runMinimalAdw({
+      const result = yield* runMinimalAdwGraph({
         ticketId: "T-PROG",
         prompt: "work",
       }).pipe(
@@ -97,30 +114,7 @@ describe("runMinimalAdw progress events", () => {
                 resume: () => Effect.die("unused"),
               })
             ),
-            Layer.succeed(
-              GitHost,
-              GitHost.of({
-                commitWorkingTree: () => Effect.void,
-                ensureRepo: () => Effect.void,
-                push: () => Effect.void,
-                openPullRequest: () =>
-                  Effect.succeed({ url: "https://example.test/pr/1" }),
-              })
-            ),
-            WorkspaceProvision.Host.pipe(
-              Layer.provide(
-                Layer.succeed(
-                  GitHost,
-                  GitHost.of({
-                    commitWorkingTree: () => Effect.void,
-                    ensureRepo: () => Effect.void,
-                    push: () => Effect.void,
-                    openPullRequest: () =>
-                      Effect.succeed({ url: "https://example.test/pr/1" }),
-                  })
-                )
-              )
-            ),
+            WorkspaceProvision.Host.pipe(Layer.provideMerge(gitHostLayer)),
             Layer.succeed(
               AdwTestCommands,
               AdwTestCommands.of({
@@ -165,6 +159,7 @@ describe("runMinimalAdw progress events", () => {
       const fakeSandboxLayer = Layer.succeed(
         SandboxProvider,
         SandboxProvider.of({
+          acquire: () => Effect.die("acquire unused in graph test"),
           create: () =>
             Effect.succeed({
               id: "sandbox-1",
@@ -183,7 +178,7 @@ describe("runMinimalAdw progress events", () => {
         })
       );
 
-      const result = yield* runMinimalAdw({
+      const result = yield* runMinimalAdwGraph({
         ticketId: "T-WIRE-MISS",
         prompt: "work",
       }).pipe(
@@ -214,16 +209,7 @@ describe("runMinimalAdw progress events", () => {
                   }),
               })
             ),
-            Layer.succeed(
-              GitHost,
-              GitHost.of({
-                commitWorkingTree: () => Effect.void,
-                ensureRepo: () => Effect.void,
-                push: () => Effect.void,
-                openPullRequest: () =>
-                  Effect.succeed({ url: "https://example.test/pr/1" }),
-              })
-            ),
+            gitHostLayer,
             Layer.succeed(
               AdwTestCommands,
               AdwTestCommands.of({

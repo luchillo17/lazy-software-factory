@@ -7,6 +7,7 @@ dist/
 build/
 .turbo/
 .nx/
+.npm-cache/
 *.tsbuildinfo
 
 # Env / secrets
@@ -23,7 +24,7 @@ Thumbs.db
 !.vscode/settings.json
 
 # Vendored reference trees (agents may read; tooling should not format)
-# repos/ is tracked via git subtree — do not gitignore it
+# Keep the release snapshot in repos/effect tracked (ADR-0012).
 
 # Test / coverage
 coverage/
@@ -34,3 +35,5 @@ coverage/
 .claude/settings.local.json
 vitest.config.*.timestamp*
 tmp/
+packages/adw-worker/runner/dist/
+.vitest

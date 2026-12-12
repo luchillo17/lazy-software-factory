@@ -1,12 +1,6 @@
 import { NodeServices } from "@effect/platform-node";
 import { Console, Effect, Layer, Option, Ref } from "effect";
-import {
-  CliConfig,
-  CliError,
-  Command,
-  Flag,
-  GlobalFlag,
-} from "effect/unstable/cli";
+import { CliConfig, CliError, Command, Flag, GlobalFlag } from "effect/cli";
 import {
   exitCodeForStatus,
   formatOperatorResult,
@@ -27,7 +21,7 @@ export const stripPnpmLeadingDashDash = (argv: readonly string[]): string[] =>
   argv[0] === "--" ? [...argv.slice(1)] : [...argv];
 
 const optionalStringFlag = (name: string, description: string) =>
-  Flag.string(name).pipe(Flag.withDescription(description), Flag.optional);
+  Flag.String(name).pipe(Flag.withDescription(description), Flag.optional);
 
 const hostOperatorFlagConfig = {
   issue: optionalStringFlag(

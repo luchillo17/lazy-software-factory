@@ -1,6 +1,9 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": false,
     "outDir": "../../dist/out-tsc/packages/adw",
     "tsBuildInfoFile": "../../dist/out-tsc/packages/adw/tsconfig.spec.tsbuildinfo",
     "types": [

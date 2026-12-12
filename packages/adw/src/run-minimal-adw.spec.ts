@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  AgentError,
   BuildAgentProvider,
   ReviewAgentProvider,
   SandboxProvider,
@@ -13,14 +14,14 @@ import {
 } from "./attempt-caps.ts";
 import { AdwStatus } from "./enums.ts";
 import { GitHost } from "./git-host.ts";
-import { runMinimalAdw } from "./run-minimal-adw.ts";
+import { runMinimalAdwGraph } from "./run-minimal-adw-graph.ts";
 import { submitReviewPassViaTools } from "./review-tool-test-helpers.ts";
 import { AdwTestCommands } from "./test-commands.ts";
 import { withEmptyPendingDeltaGit } from "./empty-pending-delta-git-test-helpers.ts";
 import { ProvisionError, WorkspaceProvision } from "./workspace-provision.ts";
 import { monorepoRoot } from "./monorepo-root.ts";
 
-describe("runMinimalAdw happy path", () => {
+describe("runMinimalAdwGraph happy path", () => {
   it.effect("provision → Build → Test → Review → Ship yields shipped", () =>
     Effect.gen(function* () {
       const steps = yield* Ref.make<string[]>([]);
@@ -30,13 +31,14 @@ describe("runMinimalAdw happy path", () => {
       const fakeSandboxLayer = Layer.succeed(
         SandboxProvider,
         SandboxProvider.of({
+          acquire: () => Effect.die("acquire unused in graph test"),
           create: () =>
             Effect.gen(function* () {
               yield* record("sandbox");
               const box: Sandbox = {
                 id: "sandbox-1",
                 cwd: monorepoRoot,
-                exec: withEmptyPendingDeltaGit((command, args = []) =>
+                exec: withEmptyPendingDeltaGit(({ command, argv: args = [] }) =>
                   Effect.gen(function* () {
                     if (command === "git" && args[0] === "rev-parse") {
                       yield* record("provision-git");
@@ -50,13 +52,24 @@ describe("runMinimalAdw happy path", () => {
                       );
                       return { exitCode: 0, stdout: "", stderr: "" };
                     }
+                    if (command === "cat" && args[0] === "package.json") {
+                      return {
+                        exitCode: 0,
+                        stdout: JSON.stringify({
+                          packageManager: "pnpm@9.0.0",
+                        }),
+                        stderr: "",
+                      };
+                    }
                     if (command === "test" && args[0] === "-f") {
-                      yield* record("provision-lockfile");
                       return {
                         exitCode: args[1] === "pnpm-lock.yaml" ? 0 : 1,
                         stdout: "",
                         stderr: "",
                       };
+                    }
+                    if (command === "corepack") {
+                      return { exitCode: 0, stdout: "", stderr: "" };
                     }
                     if (command === "pnpm") {
                       yield* record("provision-install");
@@ -132,6 +145,8 @@ describe("runMinimalAdw happy path", () => {
               yield* Ref.update(pushThenPr, (s) => [...s, "pr"]);
               return { url: "https://example.test/pr/1" };
             }),
+          remoteBranchExists: () => Effect.succeed(false),
+          findOpenPullRequest: () => Effect.succeed(null),
         })
       );
 
@@ -142,7 +157,7 @@ describe("runMinimalAdw happy path", () => {
         })
       );
 
-      const result = yield* runMinimalAdw({
+      const result = yield* runMinimalAdwGraph({
         ticketId: "TICKET-1",
         prompt: "implement the thing",
       }).pipe(
@@ -172,7 +187,6 @@ describe("runMinimalAdw happy path", () => {
         "sandbox",
         "provision-git",
         "provision-branch",
-        "provision-lockfile",
         "provision-install",
         "build",
         "test",
@@ -186,6 +200,72 @@ describe("runMinimalAdw happy path", () => {
     })
   );
 
+  it.effect(
+    "agent infrastructure failure escapes the completed ADW result",
+    () =>
+      Effect.gen(function* () {
+        const layers = Layer.mergeAll(
+          Layer.succeed(
+            SandboxProvider,
+            SandboxProvider.of({
+              acquire: () => Effect.die("acquire unused in graph test"),
+              create: () =>
+                Effect.succeed({
+                  id: "sandbox-1",
+                  cwd: monorepoRoot,
+                  exec: () =>
+                    Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
+                  destroy: () => Effect.void,
+                } satisfies Sandbox),
+            })
+          ),
+          Layer.succeed(
+            WorkspaceProvision,
+            WorkspaceProvision.of({ provision: () => Effect.void })
+          ),
+          Layer.succeed(
+            BuildAgentProvider,
+            BuildAgentProvider.of({
+              run: () =>
+                Effect.fail(
+                  new AgentError({ message: "agent transport down" })
+                ),
+              resume: () => Effect.die("unused"),
+            })
+          ),
+          ReviewAgentProvider.NotImplemented,
+          Layer.succeed(
+            GitHost,
+            GitHost.of({
+              commitWorkingTree: () => Effect.void,
+              clone: () => Effect.void,
+              push: () => Effect.void,
+              openPullRequest: () => Effect.die("unused"),
+              remoteBranchExists: () => Effect.succeed(false),
+              findOpenPullRequest: () => Effect.succeed(null),
+            })
+          ),
+          Layer.succeed(
+            AdwTestCommands,
+            AdwTestCommands.of({ resolve: () => [{ command: "node" }] })
+          ),
+          AdwBuildAttemptCap.Default,
+          AdwReviewAttemptCap.Default,
+          AdwSchemaResumeCap.Default
+        );
+
+        const exit = yield* runMinimalAdwGraph({
+          ticketId: "TICKET-INFRA",
+          prompt: "work",
+        }).pipe(Effect.provide(layers), Effect.exit);
+
+        assert.strictEqual(exit._tag, "Failure");
+        if (exit._tag === "Failure") {
+          assert.include(String(exit.cause), "agent transport down");
+        }
+      })
+  );
+
   it.effect("sandbox create uses input.cwd when provided", () =>
     Effect.gen(function* () {
       const createCwds = yield* Ref.make<string[]>([]);
@@ -194,6 +274,7 @@ describe("runMinimalAdw happy path", () => {
         Layer.succeed(
           SandboxProvider,
           SandboxProvider.of({
+            acquire: () => Effect.die("acquire unused in graph test"),
             create: (options) =>
               Effect.gen(function* () {
                 yield* Ref.update(createCwds, (cs) => [
@@ -239,6 +320,8 @@ describe("runMinimalAdw happy path", () => {
             push: () => Effect.void,
             openPullRequest: () =>
               Effect.succeed({ url: "https://example.test/pr/1" }),
+            remoteBranchExists: () => Effect.succeed(false),
+            findOpenPullRequest: () => Effect.succeed(null),
           })
         ),
         Layer.succeed(
@@ -254,7 +337,7 @@ describe("runMinimalAdw happy path", () => {
         AdwSchemaResumeCap.Default
       );
 
-      const result = yield* runMinimalAdw({
+      const result = yield* runMinimalAdwGraph({
         ticketId: "TICKET-CWD",
         prompt: "aim the tree",
         cwd: "/tmp/named-git-tree",
@@ -274,6 +357,7 @@ describe("runMinimalAdw happy path", () => {
         Layer.succeed(
           SandboxProvider,
           SandboxProvider.of({
+            acquire: () => Effect.die("acquire unused in graph test"),
             create: (options) =>
               Effect.gen(function* () {
                 yield* Ref.update(createCwds, (cs) => [
@@ -319,6 +403,8 @@ describe("runMinimalAdw happy path", () => {
             push: () => Effect.void,
             openPullRequest: () =>
               Effect.succeed({ url: "https://example.test/pr/1" }),
+            remoteBranchExists: () => Effect.succeed(false),
+            findOpenPullRequest: () => Effect.succeed(null),
           })
         ),
         Layer.succeed(
@@ -334,7 +420,7 @@ describe("runMinimalAdw happy path", () => {
         AdwSchemaResumeCap.Default
       );
 
-      const result = yield* runMinimalAdw({
+      const result = yield* runMinimalAdwGraph({
         ticketId: "TICKET-DEFAULT-CWD",
         prompt: "self-build cwd",
       }).pipe(Effect.provide(layers));

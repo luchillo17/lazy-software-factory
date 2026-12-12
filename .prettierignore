@@ -1,1 +1,8 @@
+# Keep release snapshots and downloaded skills byte-identical to upstream.
 repos/
+.agents/skills/*
+!.agents/skills/adw-review/
+.claude/skills/
+
+# The package manager owns the multi-document lockfile.
+pnpm-lock.yaml

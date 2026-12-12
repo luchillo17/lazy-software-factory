@@ -9,7 +9,7 @@ Open-source **AI developer workflows** (a software factory) built on:
 
 [Sandcastle](https://github.com/mattpocock/sandcastle) is prior-art **reference only** — not part of this stack.
 
-The goal is a factory you can run locally (WSL + Docker recommended), with orchestration you own in TypeScript — not a single mega-skill that lints, tests, and reviews itself. It should be **self-building**: once the loop exists, use this factory’s ADWs to develop this repo’s apps and packages.
+Run the factory locally on Windows with Git Bash or on Linux/WSL. TypeScript orchestrates the work. The goal is to use the factory's own ADWs to develop this repo's apps and packages.
 
 ## Status
 

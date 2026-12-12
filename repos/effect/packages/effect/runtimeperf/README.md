@@ -4,6 +4,8 @@ This harness measures focused synchronous runtime paths in fresh Node
 processes. It supports:
 
 - focused Effect Schema diagnostics;
+- native Arbitrary comparisons against equivalent fast-check v4 arbitraries;
+- protobuf message codecs and OTLP serialization;
 - the upstream Effect, Valibot and Zod benchmark matrix;
 - paired comparisons between Git revisions or the current working tree.
 
@@ -36,10 +38,12 @@ Select a suite, fixture, shared scenario, tier, family or implementation:
 
 ```sh
 pnpm runtimeperf schema
+pnpm runtimeperf arbitrary
 pnpm runtimeperf object-32-valid
 pnpm runtimeperf schema/object-32-valid-effect
 pnpm runtimeperf --family arrays
 pnpm runtimeperf --implementation zod4
+pnpm runtimeperf --implementation zod4-compiled
 ```
 
 Override measurement settings:
@@ -52,6 +56,13 @@ Compare Effect `HEAD` with the working tree:
 
 ```sh
 pnpm runtimeperf-compare schema/object-32-valid-effect
+```
+
+Measure excess-property checking and symbol enumeration in interpreted and JIT parsers:
+
+```sh
+pnpm runtimeperf-compare schema-excess-properties
+pnpm runtimeperf-compare schema-excess-properties --family jit
 ```
 
 Compare explicit refs:
@@ -84,17 +95,95 @@ adapters, recursion and cold paths. The `schema-benchmarks` suite contains the
 complete timing matrices exposed by the upstream Effect, Valibot and Zod
 adapters.
 
+The `datetime` suite is Effect-only. It measures `DateTime` construction from
+numbers, ISO strings and named zones, zoned arithmetic, first access to the lazy
+part caches, and cached reads over UTC, named-zone and mixed instances.
+
+The `protobuf` suite measures `ProtobufMessage` encoding and decoding of small
+messages, nested messages, packed numeric arrays, and 64 KiB byte fields. It also
+covers merged unknown fields, MessageSet extensions, descriptor construction
+through the first decode, malformed input, and the standalone writer through OTLP
+log serialization.
+Steady-state fixtures prepare descriptors and inputs outside the timed operation
+and rotate through 16 inputs. Valid message and OTLP fixtures check their wire
+bytes against protobufjs; unknown-field, MessageSet and error fixtures use explicit
+expected results. This suite measures Effect's implementation, including when
+protobufjs is used to validate its output.
+
+```sh
+pnpm runtimeperf protobuf
+pnpm runtimeperf-compare protobuf
+pnpm runtimeperf-compare protobuf --family packed --fail-on-regression
+```
+
+The `encoding` suite is Effect-only. It measures `Base64Url.decode` on small
+inputs, an ES256 signature and a JWT payload segment, a 64 KiB input and padded
+input wrapped with CRLF, plus `decodeString` on JWT claims and the failure path
+for an out-of-alphabet character. Valid fixtures check their inputs against
+Node's `base64url` decoder.
+
+The `moltar-parse-safe` and `moltar-assert-loose` suites preserve Moltar's
+object shape. Their valid cases reproduce the upstream timed operation; the
+extra-property and invalid cases are Effect extensions. They compare
+interpreted Effect, Effect JIT and AOT, Valibot, ordinary and jitless Zod where
+applicable, and Zod `compile`, using the dependency versions recorded in each
+report.
+
+The `arbitrary` suite compares the native public API with direct fast-check v4 arbitraries in separate processes. It
+measures derivation through the first recursive sample, steady-state recursive
+sampling, optional-Struct sampling, fixed-length string generation to exercise constraint pushdown,
+bounded Number generation, direct Uint8Array generation, a rare residual filter, a fixed-length unique array, and a
+mixed regular expression through cold derivation, warm generation, and shrinking. It also covers literal sampling as
+a runner baseline and the public `map`, `filter`, `filterMap`, and `all` combinators for tuples and records. The failure
+paths include a filtered failure with rejected shrink candidates, dependent `flatMap` sampling, shrinking, replay, a
+passing property, a failure that shrinks from `1000` to `1`, and replay of that failure. The
+recursive distributions are implementation-defined, so the fixtures use
+implementation-specific size settings and validate a comparable total node
+count for the fixed seed. The bounded Number case is a throughput comparison,
+not distribution parity: native selects among 64-bit IEEE-754 representations,
+while the fast-check fixture uses its 64-bit `double`. Replay is an
+end-to-end public API comparison, but the work is not identical: native replay
+verifies the original failure and its full shrink path, while fast-check can
+start directly from its recorded path.
+
+Array cases cover passing checks and shrinking a four-command sequence while preserving an ordered pair. The latter
+starts from the same explicit sequence in both engines, using a fixed seed for native generation and an example for
+fast-check. Base/head validation preserves the failure without requiring identical shrunk outputs, so its timing also
+reflects changes in how much of the shrink tree is explored. The runtime regression tests assert the smaller result.
+
+The Effect-only `arbitrary-scaling` suite samples a nested repetition at every size from zero through 100.
+Each measured operation rebuilds the arbitrary, so comparisons include the cost of discovering which lengths fit.
+The suite also measures the first sample for a repetition that cannot fit and for groups with
+sparse lengths, a missing length, or a gap of 1,024 lengths in the second group. A separate case repeatedly
+samples 257-character strings with a 17-character prefix and a 240-character repetition.
+Another samples at size 2,048, then times samples at size 2,047, where only the shorter alternative fits.
+The record cases use exactly 4 or 512 eight-character keys and null values to exercise duplicate-key checks at each size.
+
+The regular-expression fixtures validate the same language, and both fixed-seed warm fixtures must reach multiple
+lengths and every alternative family. Their exact distributions remain implementation-defined, so cross-library
+timings are diagnostic while base/head comparisons protect the cost of each implementation's established behavior.
+
+Both engines check 100 strings using a filter that rejects empty and whitespace-only strings.
+The native runner starts at size zero, so it must recover from the initial rejection to finish.
+A second, Effect-only case rejects every input and verifies that the check stops after 1,001 discards
+with a discard limit of 1,000. A fast-check arbitrary with an always-false filter retries indefinitely.
+
 Zod parsing cases import `zod/v4` and call `safeParse` with `{ jitless: true }`;
 its Standard Schema and codec cases use their native APIs. Valibot uses the
 corresponding `is`, `safeParse` and Standard Schema APIs. The focused Effect
 adapter family measures the overhead of public APIs that wrap parser issues.
+The compiler comparison calls `z.compile(schema, { strict: true })` and uses
+Zod's `validate` API for boolean checks. Ten representative scenarios also run
+against equivalent Valibot schemas using `parse` and `is`.
 
 ## Measurement model
 
-Each worker validates the fixture before and after measuring. Calibration finds
-a batch large enough for the configured target duration. Each implementation
-uses its own calibrated batch and executes in a separate process, with rotating
-order within the scenario.
+Each worker validates the fixture before and after measuring. The Effect
+fixture calibrates one batch size that every implementation in the same
+scenario uses. This keeps the enclosing loop identical across implementations;
+V8 can otherwise optimize sub-10 ns callbacks differently at different batch
+sizes. Each implementation executes in a separate process, with rotating order
+within the scenario.
 
 Tinybench measures one synchronous batched task. The primary process result is:
 

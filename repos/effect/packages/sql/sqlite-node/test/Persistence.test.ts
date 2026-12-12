@@ -1,12 +1,13 @@
-import { NodeFileSystem } from "@effect/platform-node"
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import { SqliteClient } from "@effect/sql-sqlite-node"
 import { assert, expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Layer } from "effect"
-import * as SqlCleanupTest from "effect-test/unstable/persistence/SqlCleanupTest"
+import * as PersistedQueueSqlTest from "effect-test/persistence/PersistedQueueSqlTest"
+import * as SqlCleanupTest from "effect-test/persistence/SqlCleanupTest"
+import * as Arr from "effect/Array"
+import { Persistence } from "effect/persistence"
+import * as SqlClient from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
-import { Persistence } from "effect/unstable/persistence"
-import { Reactivity } from "effect/unstable/reactivity"
-import * as SqlClient from "effect/unstable/sql/SqlClient"
 
 const ClientLayer = Effect.gen(function*() {
   const fs = yield* FileSystem.FileSystem
@@ -16,13 +17,24 @@ const ClientLayer = Effect.gen(function*() {
   })
 }).pipe(
   Layer.unwrap,
-  Layer.provide([NodeFileSystem.layer, Reactivity.layer])
+  Layer.provide(NodeFileSystem.layer)
 )
 
 const testLayer = (layer: Layer.Layer<Persistence.BackingPersistence, never, SqlClient.SqlClient>) =>
   layer.pipe(Layer.provideMerge(ClientLayer))
 
-const suite = (name: string, layer: Layer.Layer<Persistence.BackingPersistence, never, SqlClient.SqlClient>) =>
+const suite = (
+  name: string,
+  layer: Layer.Layer<Persistence.BackingPersistence, never, SqlClient.SqlClient>,
+  options: {
+    /**
+     * A crafted `getMany` key which, if request keys are interpolated into SQL
+     * without parameterization, escapes the `IN` list and
+     * reads the `sqli_victim` store's entries from the `sqli_attacker` store.
+     */
+    readonly injectionProbe: string
+  }
+) =>
   it.layer(testLayer(layer))(`Persistence (${name})`, (it) => {
     it.effect("set + get", () =>
       Effect.gen(function*() {
@@ -96,6 +108,30 @@ const suite = (name: string, layer: Layer.Layer<Persistence.BackingPersistence, 
         expect(values).toEqual([{ name: "Alice" }, { name: "Bob" }, undefined])
       }))
 
+    it.effect("reused get expires", () =>
+      Effect.gen(function*() {
+        const persistence = yield* Persistence.BackingPersistence
+        const store = yield* persistence.make("test_store_reused_get")
+        yield* store.set("key", { name: "Alice" }, Duration.seconds(10))
+        const get = store.get("key")
+
+        assert.deepStrictEqual(yield* get, { name: "Alice" })
+        yield* TestClock.adjust(Duration.seconds(10))
+        assert.strictEqual(yield* get, undefined)
+      }))
+
+    it.effect("reused getMany expires", () =>
+      Effect.gen(function*() {
+        const persistence = yield* Persistence.BackingPersistence
+        const store = yield* persistence.make("test_store_reused_get_many")
+        yield* store.set("key", { name: "Alice" }, Duration.seconds(10))
+        const getMany = store.getMany(["key"])
+
+        assert.deepStrictEqual(yield* getMany, [{ name: "Alice" }])
+        yield* TestClock.adjust(Duration.seconds(10))
+        assert.deepStrictEqual(yield* getMany, [undefined])
+      }))
+
     it.effect("isolation between stores", () =>
       Effect.gen(function*() {
         const persistence = yield* Persistence.BackingPersistence
@@ -113,10 +149,51 @@ const suite = (name: string, layer: Layer.Layer<Persistence.BackingPersistence, 
         expect(yield* storeA.get("shared-key")).toEqual(undefined)
         expect(yield* storeB.get("shared-key")).toEqual({ name: "Bob" })
       }))
+
+    it.effect("getMany treats keys containing single quotes as data", () =>
+      Effect.gen(function*() {
+        const persistence = yield* Persistence.BackingPersistence
+        const store = yield* persistence.make("test_store_quotes")
+        yield* store.set("it's-a-key", { name: "Alice" }, undefined)
+
+        // Keys must be bound as parameters, not
+        // interpolated into the `IN` list as raw string literals.
+        const values = yield* store.getMany(["it's-a-key", "missing'key"])
+        expect(values).toEqual([{ name: "Alice" }, undefined])
+      }))
+
+    it.effect("getMany preserves store isolation for crafted keys", () =>
+      Effect.gen(function*() {
+        const persistence = yield* Persistence.BackingPersistence
+        const victim = yield* persistence.make("sqli_victim")
+        yield* victim.set("secret", { secret: "victim-data" }, undefined)
+
+        const attacker = yield* persistence.make("sqli_attacker")
+        yield* attacker.set("innocent", { name: "Mallory" }, undefined)
+
+        // The probe is a no-op key when keys are parameterized. If keys are
+        // interpolated into raw SQL it escapes the `IN` list and exfiltrates
+        // the victim store's `secret` entry into the attacker's results.
+        const values = yield* attacker.getMany(["secret", options.injectionProbe])
+        expect(values).toEqual([undefined, undefined])
+        expect(yield* attacker.get("secret")).toEqual(undefined)
+      }))
   })
 
-suite("table-per-store", Persistence.layerBackingSqlMultiTable)
-suite("single-table", Persistence.layerBackingSql)
+suite("table-per-store", Persistence.layerBackingSqlMultiTable, {
+  // Expands to `... WHERE id IN ('secret', '') UNION SELECT id, value FROM
+  // effect_persistence_sqli_victim WHERE ('1'='1') AND (expires IS NULL OR
+  // expires > ?)`, appending every victim row to the attacker's result set.
+  injectionProbe: `') UNION SELECT id, value FROM effect_persistence_sqli_victim WHERE ('1'='1`
+})
+suite("single-table", Persistence.layerBackingSql, {
+  // Expands to `... WHERE store_id = 'sqli_attacker' AND id IN ('secret', '')
+  // OR store_id='sqli_victim' AND ('1'='1') AND (expires IS NULL OR expires >
+  // ?)`, bypassing the store isolation filter.
+  injectionProbe: `') OR store_id='sqli_victim' AND ('1'='1`
+})
+
+it.layer(ClientLayer)((it) => PersistedQueueSqlTest.suiteWith(it))
 
 it.layer(ClientLayer)("Persistence SQL cleanup", (it) => {
   it.effect("deletes expired entries in batches", () =>
@@ -142,6 +219,7 @@ it.layer(ClientLayer)("Persistence SQL cleanup", (it) => {
         value: "{}",
         expires: SqlCleanupTest.expiredAtEpoch
       }))
+      assert(Arr.isArrayNonEmpty(entries))
       yield* sql`INSERT INTO ${table} ${sql.insert(entries)}`.unprepared
       yield* sql`
         INSERT INTO ${table} (store_id, id, value, expires)

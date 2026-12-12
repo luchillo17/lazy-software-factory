@@ -1,5 +1,5 @@
 {
-  "$schema": "https://raw.githubusercontent.com/Effect-TS/language-service/refs/heads/main/schema.json",
+  "$schema": "./node_modules/@effect/tsgo/schema.json",
   "compilerOptions": {
     "target": "esnext",
     "module": "nodenext",
@@ -18,13 +18,44 @@
     "noPropertyAccessFromIndexSignature": true,
     "plugins": [
       {
-        "name": "@effect/language-service"
+        "name": "@effect/language-service",
+        "allowedUnstableApis": [
+          "@effect/platform-node-shared/NodeChildProcessSpawner#layer",
+          "@effect/platform-node-shared/NodeCrypto#layerSecureRandom",
+          "@effect/platform-node/NodeFileSystem#layer",
+          "@effect/platform-node/NodePath#layer",
+          "@effect/platform-node/NodeRuntime#runMain",
+          "@effect/platform-node/NodeServices#layer",
+          "@effect/vitest#it",
+          "effect/cli/CliConfig#layer",
+          "effect/cli/CliError",
+          "effect/cli/Command",
+          "effect/cli/Flag",
+          "effect/cli/GlobalFlag",
+          "effect/crypto/SecureRandom#SecureRandom",
+          "effect/FileSystem#FileSystem",
+          "effect/Path#Path",
+          "effect/PlatformError#PlatformError",
+          "effect/process/ChildProcess#make",
+          "effect/process/ChildProcessSpawner#ChildProcessHandle",
+          "effect/process/ChildProcessSpawner#ChildProcessSpawner",
+          "effect/process/ChildProcessSpawner#make",
+          "effect/Stdio#layerTest",
+          "effect/Terminal#make",
+          "effect/Terminal#Terminal",
+          "effect/testing/TestConsole#errorLines",
+          "effect/testing/TestConsole#layer",
+          "effect/testing/TestConsole#logLines"
+        ]
       }
     ],
     "paths": {
       "@lazy-software-factory/runtime": ["./packages/runtime/src/index.ts"],
       "@lazy-software-factory/adw": ["./packages/adw/src/index.ts"],
-      "@lazy-software-factory/git-host": ["./packages/git-host/src/index.ts"]
+      "@lazy-software-factory/git-host": ["./packages/git-host/src/index.ts"],
+      "@lazy-software-factory/adw-worker": [
+        "./packages/adw-worker/src/index.ts"
+      ]
     }
   }
 }

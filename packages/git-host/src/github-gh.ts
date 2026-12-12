@@ -3,6 +3,13 @@ import { GhRunner } from "./gh-runner.ts";
 import { GitHost, GitHostError } from "./git-host.ts";
 import { requireZero, runProcess } from "./run-process.ts";
 
+const gitHubCredentialArgs = [
+  "-c",
+  "credential.helper=",
+  "-c",
+  "credential.helper=!gh auth git-credential",
+] as const;
+
 /** Live process runner for `gh` / `git`. */
 export const GhRunnerLive = Layer.succeed(
   GhRunner,
@@ -19,7 +26,7 @@ export const GitHubGh = Layer.effect(
     const cli = yield* GhRunner;
 
     return GitHost.of({
-      clone: ({ repoUrl, destination, env }) =>
+      clone: ({ repoUrl, destination, ref, env }) =>
         Effect.gen(function* () {
           const result = yield* cli.run({
             command: "gh",
@@ -27,6 +34,15 @@ export const GitHubGh = Layer.effect(
             env,
           });
           yield* requireZero(result, "gh repo clone");
+          if (ref !== undefined && ref.length > 0) {
+            const checkout = yield* cli.run({
+              command: "git",
+              args: ["checkout", ref],
+              cwd: destination,
+              env,
+            });
+            yield* requireZero(checkout, `git checkout ${ref}`);
+          }
         }),
 
       commitWorkingTree: ({ cwd, message, env }) =>
@@ -61,7 +77,7 @@ export const GitHubGh = Layer.effect(
         Effect.gen(function* () {
           const push = yield* cli.run({
             command: "git",
-            args: ["push", "-u", "origin", branch],
+            args: [...gitHubCredentialArgs, "push", "-u", "origin", branch],
             cwd,
             env,
           });
@@ -106,6 +122,48 @@ export const GitHubGh = Layer.effect(
             });
           }
           return { url };
+        }),
+
+      remoteBranchExists: ({ cwd, branch, remote = "origin", env }) =>
+        Effect.gen(function* () {
+          const listed = yield* cli.run({
+            command: "git",
+            args: [
+              ...gitHubCredentialArgs,
+              "ls-remote",
+              "--heads",
+              remote,
+              branch,
+            ],
+            cwd,
+            env,
+          });
+          yield* requireZero(listed, "git ls-remote");
+          return listed.stdout.trim().length > 0;
+        }),
+
+      findOpenPullRequest: ({ cwd, head, env }) =>
+        Effect.gen(function* () {
+          const listed = yield* cli.run({
+            command: "gh",
+            args: [
+              "pr",
+              "list",
+              "--head",
+              head,
+              "--state",
+              "open",
+              "--json",
+              "url",
+              "--jq",
+              ".[0].url // empty",
+            ],
+            cwd,
+            env,
+          });
+          yield* requireZero(listed, "gh pr list");
+          const url = listed.stdout.trim();
+          return url.length > 0 ? { url } : null;
         }),
     });
   })

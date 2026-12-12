@@ -106,6 +106,7 @@ describe("runBuildTestLoop", () => {
         buildAttempts: 2,
         reviewAttempts: 1,
         buildAttemptCap: 2,
+        seamConfirmCount: 0,
       });
       assert.strictEqual(result.outcome, BuildTestOutcome.CapExhausted);
       if (result.outcome === BuildTestOutcome.CapExhausted) {

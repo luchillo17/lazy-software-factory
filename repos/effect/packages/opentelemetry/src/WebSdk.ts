@@ -5,15 +5,15 @@
  * tracing, metrics, and logging in browser runtimes. The main `layer` builds
  * the shared OpenTelemetry resource from explicit service metadata, then
  * enables only the signal types that have processors or readers configured.
- * `layerTracerProvider` creates a scoped `WebTracerProvider`.
+ * `layerTracerProvider` creates a scoped `TracerProvider`.
  *
+ * @stability unstable
  * @since 4.0.0
  */
 import type * as Otel from "@opentelemetry/api"
-import type { LoggerProviderConfig, LogRecordProcessor } from "@opentelemetry/sdk-logs"
+import type { LoggerProviderOptions, LogRecordProcessor } from "@opentelemetry/sdk-logs"
 import type { MetricReader } from "@opentelemetry/sdk-metrics"
-import type { SpanProcessor, TracerConfig } from "@opentelemetry/sdk-trace-base"
-import { WebTracerProvider } from "@opentelemetry/sdk-trace-web"
+import { type SpanProcessor, TracerProvider, type TracerProviderOptions } from "@opentelemetry/sdk-trace"
 import type { NonEmptyReadonlyArray } from "effect/Array"
 import * as Effect from "effect/Effect"
 import { constant, type LazyArg } from "effect/Function"
@@ -27,16 +27,17 @@ import * as Resource from "./Resource.ts"
 /**
  * Configuration for the Web OpenTelemetry layer, including resource metadata and optional tracing, metrics, and logging settings.
  *
+ * @stability unstable
  * @category models
  * @since 4.0.0
  */
 export interface Configuration {
   readonly spanProcessor?: SpanProcessor | ReadonlyArray<SpanProcessor> | undefined
-  readonly tracerConfig?: Omit<TracerConfig, "resource">
+  readonly tracerConfig?: Omit<TracerProviderOptions, "resource">
   readonly metricReader?: MetricReader | ReadonlyArray<MetricReader> | undefined
   readonly metricTemporality?: Metrics.TemporalityPreference | undefined
   readonly logRecordProcessor?: LogRecordProcessor | ReadonlyArray<LogRecordProcessor> | undefined
-  readonly loggerProviderConfig?: Omit<LoggerProviderConfig, "resource"> | undefined
+  readonly loggerProviderConfig?: Omit<LoggerProviderOptions, "resource"> | undefined
   readonly loggerMergeWithExisting?: boolean | undefined
   readonly resource: {
     readonly serviceName: string
@@ -48,12 +49,13 @@ export interface Configuration {
 /**
  * Creates a scoped Web OpenTelemetry tracer provider from one or more span processors and shuts it down when the layer is released.
  *
+ * @stability unstable
  * @category layers
  * @since 4.0.0
  */
 export const layerTracerProvider = (
   processor: SpanProcessor | NonEmptyReadonlyArray<SpanProcessor>,
-  config?: Omit<TracerConfig, "resource">
+  config?: Omit<TracerProviderOptions, "resource">
 ): Layer.Layer<Tracer.OtelTracerProvider, never, Resource.Resource> =>
   Layer.effect(
     Tracer.OtelTracerProvider,
@@ -61,7 +63,7 @@ export const layerTracerProvider = (
       const resource = yield* Resource.Resource
       return yield* Effect.acquireRelease(
         Effect.sync(() => {
-          const provider = new WebTracerProvider({
+          const provider = new TracerProvider({
             ...(config ?? undefined),
             resource,
             spanProcessors: Array.isArray(processor) ? (processor as any) : [processor]
@@ -97,6 +99,7 @@ export const layerTracerProvider = (
  * OpenTelemetry environment variables. Empty processor or reader arrays are
  * treated as not configured.
  *
+ * @stability unstable
  * @category layers
  * @since 4.0.0
  */
@@ -112,30 +115,30 @@ export const layer: {
         ? evaluate as Effect.Effect<Configuration>
         : Effect.sync(evaluate)
 
-      const ResourceLive = Resource.layer(config.resource)
+      const ResourceLayer = Resource.layer(config.resource)
 
-      const TracerLive = isNonEmpty(config.spanProcessor)
+      const TracerLayer = isNonEmpty(config.spanProcessor)
         ? Layer.provide(
           Tracer.layer,
           layerTracerProvider(config.spanProcessor, config.tracerConfig)
         )
         : Layer.empty
 
-      const LoggerLive = isNonEmpty(config.logRecordProcessor)
+      const LoggerLayer = isNonEmpty(config.logRecordProcessor)
         ? Layer.provide(
           Logger.layer({ mergeWithExisting: config.loggerMergeWithExisting }),
           Logger.layerLoggerProvider(config.logRecordProcessor, config.loggerProviderConfig)
         )
         : Layer.empty
 
-      const MetricsLive = isNonEmpty(config.metricReader)
+      const MetricsLayer = isNonEmpty(config.metricReader)
         ? Metrics.layer(constant(config.metricReader), {
           temporality: config.metricTemporality
         })
         : Layer.empty
 
-      return Layer.mergeAll(TracerLive, MetricsLive, LoggerLive).pipe(
-        Layer.provideMerge(ResourceLive)
+      return Layer.mergeAll(TracerLayer, MetricsLayer, LoggerLayer).pipe(
+        Layer.provideMerge(ResourceLayer)
       )
     })
   )

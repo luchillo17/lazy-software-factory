@@ -2,7 +2,7 @@ import { mkdtemp, readFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Fiber } from "effect";
+import { Effect, Fiber, Cause } from "effect";
 import { SandboxProvider } from "./sandbox-provider.ts";
 
 describe("Host SandboxProvider", () => {
@@ -15,13 +15,19 @@ describe("Host SandboxProvider", () => {
         assert.isString(sandbox.id);
         assert.isTrue(sandbox.id.length > 0);
 
-        const result = yield* sandbox.exec("node", [
-          "-e",
-          'process.stdout.write("ok")',
-        ]);
+        const result = yield* sandbox.exec({
+          command: "node",
+          argv: [
+            "-e",
+            'process.stdin.on("data", (chunk) => process.stdout.write(`${process.env["EXEC_MARKER"]}:${process.cwd()}:${chunk}`))',
+          ],
+          cwd: process.cwd(),
+          env: { EXEC_MARKER: "ok" },
+          stdin: "input",
+        });
 
         assert.strictEqual(result.exitCode, 0);
-        assert.strictEqual(result.stdout, "ok");
+        assert.strictEqual(result.stdout, `ok:${process.cwd()}:input`);
 
         yield* sandbox.destroy();
       })
@@ -51,7 +57,10 @@ describe("Host SandboxProvider", () => {
         Effect.gen(function* () {
           const sandbox = yield* provider.create({ cwd: process.cwd() });
           const fiber = yield* Effect.forkChild(
-            sandbox.exec("node", ["-e", "setTimeout(() => {}, 10_000)"])
+            sandbox.exec({
+              command: "node",
+              argv: ["-e", "setTimeout(() => {}, 10_000)"],
+            })
           );
           yield* Effect.sleep("30 millis");
           yield* sandbox.destroy();
@@ -81,11 +90,15 @@ describe("Host SandboxProvider", () => {
           const sandbox = yield* provider.create({ cwd: process.cwd() });
 
           const exit = yield* sandbox
-            .exec("node", [
-              "-e",
-              `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 60_000)`,
-            ])
-            .pipe(Effect.timeout("200 millis"), Effect.exit);
+            .exec({
+              command: "node",
+              argv: [
+                "-e",
+                `process.on("SIGTERM",()=>{});require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 60_000)`,
+              ],
+              timeoutMs: 1_500,
+            })
+            .pipe(Effect.exit);
 
           assert.isTrue(exit._tag === "Failure");
 
@@ -111,6 +124,35 @@ describe("Host SandboxProvider", () => {
           );
         })
       );
-    }).pipe(Effect.provide(SandboxProvider.Host))
+    }).pipe(
+      Effect.provide(
+        SandboxProvider.host({
+          workerLaunch: { command: process.execPath, args: [] },
+          terminateGrace: "150 millis",
+        })
+      )
+    )
+  );
+});
+
+describe("Host SandboxProvider.acquire", () => {
+  it.effect("second concurrent acquire returns SandboxBusyError", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const provider = yield* SandboxProvider;
+        yield* provider.acquire({ cwd: process.cwd() });
+        const second = yield* provider
+          .acquire({ cwd: process.cwd() })
+          .pipe(Effect.exit);
+        assert.strictEqual(second._tag, "Failure");
+        if (second._tag === "Failure") {
+          const squashed = Cause.squash(second.cause);
+          assert.strictEqual(
+            (squashed as { _tag?: string })._tag,
+            "SandboxBusyError"
+          );
+        }
+      })
+    ).pipe(Effect.provide(SandboxProvider.Host))
   );
 });

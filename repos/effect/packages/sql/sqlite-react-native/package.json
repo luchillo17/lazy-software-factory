@@ -1,6 +1,6 @@
 {
   "name": "@effect/sql-sqlite-react-native",
-  "version": "4.0.0-beta.106",
+  "version": "4.2.1",
   "type": "module",
   "license": "MIT",
   "description": "A SQLite toolkit for Effect",
@@ -61,11 +61,13 @@
     "check": "tsc -b tsconfig.json"
   },
   "devDependencies": {
-    "@op-engineering/op-sqlite": "^17.1.2",
-    "effect": "workspace:^"
+    "@op-engineering/op-sqlite": "^18.2.5",
+    "@types/semver": "^7.8.0",
+    "effect": "workspace:^",
+    "semver": "^7.8.6"
   },
   "peerDependencies": {
-    "@op-engineering/op-sqlite": ">=17.1.2 <18.0.0",
+    "@op-engineering/op-sqlite": ">=17.1.2 <19.0.0",
     "effect": "workspace:^"
   }
 }

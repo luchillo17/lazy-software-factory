@@ -48,6 +48,40 @@ export declare function merged(value: string): string
 `
 
 describe("canonical snapshot", () => {
+  it.effect("preserves stability from both current and historical JSDoc tags", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const snapshotter = yield* Snapshotter
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "api-diff-snapshot-" })
+      yield* writeFixturePackage(root, {
+        "Stability.d.ts": `/** @stability unstable */
+export declare const current: string
+/** @stability experimental */
+export declare const experimental: string
+/** @unstable */
+export declare const legacy: string
+/** A stable declaration. */
+export declare const stable: string
+`
+      })
+      const snapshot = yield* snapshotter.extract({
+        repoRoot: root,
+        ref: "fixture",
+        sha: "0000000000000000000000000000000000000000",
+        modules: ["@fixture/sample/Stability"]
+      })
+      const stability = Object.fromEntries(snapshot.entities.map((entity) => [
+        entity.path.join("."),
+        entity.documentation.stability
+      ]))
+      assert.deepStrictEqual(stability, {
+        current: "unstable",
+        experimental: "experimental",
+        legacy: "unstable",
+        stable: "stable"
+      })
+    }).pipe(Effect.provide(MainLayer)))
+
   it.effect("extracts declarations, overloads, namespaces, re-exports, and canonical types deterministically", () =>
     Effect.gen(function*() {
       const fs = yield* FileSystem.FileSystem
@@ -110,6 +144,28 @@ export declare namespace Bad {
       assert(failure.diagnostics.some((diagnostic) => diagnostic.code === "unsupported-public-declaration"))
     }).pipe(Effect.provide(MainLayer)))
 
+  it.effect("skips script entrypoints that only declare ambient modules", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const snapshotter = yield* Snapshotter
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "api-diff-snapshot-" })
+      yield* writeFixturePackage(root, {
+        "Ambient.d.ts": `declare module "*.md" {
+  const document: string
+  export default document
+}
+`,
+        "Value.d.ts": "export declare const value: string\n"
+      })
+      const snapshot = yield* snapshotter.extract({
+        repoRoot: root,
+        ref: "fixture",
+        sha: "0000000000000000000000000000000000000000",
+        modules: ["@fixture/sample/Ambient", "@fixture/sample/Value"]
+      })
+      assert.deepStrictEqual(snapshot.entities.map((entity) => entity.id), ["@fixture/sample/Value#value#value"])
+    }).pipe(Effect.provide(MainLayer)))
+
   it.effect("normalizes union order in structural fingerprints", () =>
     Effect.gen(function*() {
       const fs = yield* FileSystem.FileSystem
@@ -126,5 +182,25 @@ export declare namespace Bad {
           modules: ["@fixture/sample/Choice"]
         }).pipe(Effect.map((snapshot) => snapshot.entities[0]?.fingerprint))
       assert.strictEqual(yield* extract(leftRoot), yield* extract(rightRoot))
+    }).pipe(Effect.provide(MainLayer)))
+
+  it.effect("reads declaration edits made between extractions", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const snapshotter = yield* Snapshotter
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "api-diff-snapshot-" })
+      const extract = Effect.gen(function*() {
+        const snapshot = yield* snapshotter.extract({
+          repoRoot: root,
+          ref: "fixture",
+          sha: "0000000000000000000000000000000000000000",
+          modules: ["@fixture/sample/Value"]
+        })
+        return snapshot.entities[0]?.declarations[0]?.type
+      })
+      yield* writeFixturePackage(root, { "Value.d.ts": "export declare const value: string\n" })
+      assert.deepStrictEqual(yield* extract, { kind: "primitive", name: "string" })
+      yield* writeFixturePackage(root, { "Value.d.ts": "export declare const value: number\n" })
+      assert.deepStrictEqual(yield* extract, { kind: "primitive", name: "number" })
     }).pipe(Effect.provide(MainLayer)))
 })

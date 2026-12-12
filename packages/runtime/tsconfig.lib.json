@@ -16,5 +16,10 @@
     "src/**/*.spec.ts",
     "vitest.config.ts",
     "vitest.config.mts"
+  ],
+  "references": [
+    {
+      "path": "../adw-worker/tsconfig.lib.json"
+    }
   ]
 }

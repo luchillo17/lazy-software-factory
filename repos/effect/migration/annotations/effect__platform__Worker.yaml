@@ -42,7 +42,7 @@
   note: "Pool sizing options moved to the worker RPC protocol; initial messages are provided separately with RpcWorker.layerInitialMessage."
 "@effect/platform/Worker#Worker":
   replacement: "Worker.Worker"
-  note: "The name remains in effect/unstable/workers/Worker, but it is now the low-level send/run abstraction rather than execute/executeEffect."
+  note: "The name remains in effect/workers/Worker, but it is now the low-level send/run abstraction rather than execute/executeEffect."
 "@effect/platform/Worker#Worker.Options":
   replacement: "Worker.Worker[\"run\"] options"
   note: "Encoding moved to RPC schemas; the low-level run operation only accepts an optional onSpawn effect."
@@ -64,3 +64,6 @@
 "@effect/platform/Worker#WorkerPool.Options":
   replacement: "Parameters<typeof RpcClient.makeProtocolWorker>[0]"
   note: "Worker RPC pool sizing is configured on makeProtocolWorker or layerProtocolWorker."
+"@effect/platform/Worker#BackingWorker.Message":
+  replacement: "Worker.PlatformMessage"
+  note: "The ready/data tuple is now PlatformMessage with an unknown payload, and only platform run functions passed to Worker.makeUnsafe see it. Worker.run handlers receive the payload directly and can react to readiness with the onSpawn option."

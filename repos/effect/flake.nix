@@ -13,10 +13,14 @@
       default = pkgs.mkShell {
         packages = with pkgs; [
           bun
+          cargo
           deno
-          (corepack.override {nodejs-slim = nodejs-slim_26;})
-          nodejs_26
+          lld
+          nodejs_latest
+          pnpm
           python3
+          rustc
+          rustfmt
         ];
       };
     });

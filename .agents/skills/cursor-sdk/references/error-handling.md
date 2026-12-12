@@ -18,7 +18,7 @@ Always handle both. A try/catch alone won't catch a failed run; checking `result
 import { Agent, CursorAgentError } from "@cursor/sdk";
 
 async function runOnce(): Promise<void> {
-  await using agent = Agent.create({/* ... */});
+  await using agent = Agent.create({ /* ... */ });
   try {
     const run = await agent.send(prompt);
     const result = await run.wait();
@@ -31,9 +31,7 @@ async function runOnce(): Promise<void> {
         console.warn(`cancelled: ${result.id}`);
         return;
       case "error":
-        throw new Error(
-          `run ${result.id} failed after executing; inspect run state`
-        );
+        throw new Error(`run ${result.id} failed after executing; inspect run state`);
       default: {
         const _exhaustive: never = result.status;
         throw new Error(`unexpected status: ${_exhaustive}`);
@@ -56,6 +54,7 @@ async function runOnce(): Promise<void> {
 
 Every SDK-thrown error extends `CursorAgentError`. Check the concrete subclass to decide what to do.
 
+
 | Class                 | Typical HTTP | What it means                                       | Fix                                                        |
 | --------------------- | ------------ | --------------------------------------------------- | ---------------------------------------------------------- |
 | `AuthenticationError` | 401          | Invalid/expired/missing key, wrong permissions      | Fix `CURSOR_API_KEY` (see `[auth.md](auth.md)`)            |
@@ -63,6 +62,7 @@ Every SDK-thrown error extends `CursorAgentError`. Check the concrete subclass t
 | `ConfigurationError`  | 400/404      | Bad model id, malformed request, resource not found | Don't retry. Fix the call.                                 |
 | `NetworkError`        | 503/504      | Upstream timeout, transient infra                   | Retry with jitter if `isRetryable`                         |
 | `UnknownAgentError`   | —            | Classified neither by proto code nor HTTP code      | Log and surface; check `.cause` for the raw `ConnectError` |
+
 
 They all carry:
 
@@ -103,12 +103,7 @@ if (run.supports("cancel")) {
 Keep retries small (≤3) for agent startup; agents are expensive to re-launch. If the first attempt fails `RateLimitError` with `isRetryable === true`, back off at least 30 seconds.
 
 ```typescript
-import {
-  Agent,
-  CursorAgentError,
-  RateLimitError,
-  NetworkError,
-} from "@cursor/sdk";
+import { Agent, CursorAgentError, RateLimitError, NetworkError } from "@cursor/sdk";
 
 async function createWithRetry(options: Parameters<typeof Agent.create>[0]) {
   const maxAttempts = 3;
@@ -122,7 +117,7 @@ async function createWithRetry(options: Parameters<typeof Agent.create>[0]) {
         (err instanceof NetworkError || err instanceof RateLimitError);
       if (!retryable || attempt === maxAttempts) throw err;
       const backoffMs = 2 ** attempt * 1000 + Math.random() * 500;
-      await new Promise((r) => setTimeout(r, backoffMs));
+      await new Promise(r => setTimeout(r, backoffMs));
     }
   }
   throw new Error("unreachable");
@@ -140,7 +135,7 @@ The run executed at least partially, hit something the agent couldn't recover fr
 - `result.git` — on cloud, tells you whether a branch was created before failing.
 - `result.model` — confirms which model ran; useful when you're testing multiple.
 
-You usually _don't_ retry `status: "error"` automatically. The agent already burned tokens and committed to a direction; a blind retry is likely to do the same thing. Design for human triage: log the ID, surface a dashboard link, and escalate.
+You usually *don't* retry `status: "error"` automatically. The agent already burned tokens and committed to a direction; a blind retry is likely to do the same thing. Design for human triage: log the ID, surface a dashboard link, and escalate.
 
 Retry is defensible when:
 
@@ -169,3 +164,4 @@ Those five are enough to correlate anything a user reports with a specific run i
 - **Don't log `err.cause`** to end users — it's the raw `ConnectError` with internal fields. Log `err.message` to humans, `err.cause` to internal observability only.
 - **Don't swallow `CursorAgentError`** silently into a generic `console.warn`. The subclass is the signal.
 - **Don't retry `AuthenticationError` more than once** even if `isRetryable: true` — it almost always means the key is still bad.
+

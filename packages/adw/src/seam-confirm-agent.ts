@@ -1,8 +1,8 @@
-import {
-  RuntimeErrorTag,
-  type ExecResult,
-  type Sandbox,
-} from "@lazy-software-factory/runtime";
+import { RuntimeErrorTag } from "@lazy-software-factory/runtime/errors";
+import type {
+  ExecResult,
+  Sandbox,
+} from "@lazy-software-factory/runtime/sandbox";
 import { Effect, Schema } from "effect";
 import {
   AdwProgressKind,
@@ -69,7 +69,7 @@ const execGit = (
   args: readonly string[]
 ): Effect.Effect<ExecResult | void> =>
   sandbox
-    .exec("git", args)
+    .exec({ command: "git", argv: args })
     .pipe(Effect.catchTag(RuntimeErrorTag.SandboxExecError, () => Effect.void));
 
 const isEmptyStdout = (result: ExecResult | void): boolean =>

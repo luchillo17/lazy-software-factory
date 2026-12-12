@@ -9,25 +9,37 @@
  * to the driver's asynchronous query API. Streaming queries and `updateValues`
  * are not supported by this driver.
  *
+ * @stability unstable
  * @since 4.0.0
  */
 import * as Sqlite from "@op-engineering/op-sqlite"
 import * as Config from "effect/Config"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
-import * as Fiber from "effect/Fiber"
 import { constFalse, identity } from "effect/Function"
 import * as Layer from "effect/Layer"
-import * as Scope from "effect/Scope"
+import * as Reactivity from "effect/reactivity/Reactivity"
+import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
+import * as Client from "effect/sql/SqlClient"
+import type { Connection } from "effect/sql/SqlConnection"
+import { classifySqliteError, SqlError } from "effect/sql/SqlError"
+import * as Statement from "effect/sql/Statement"
 import * as Stream from "effect/Stream"
-import * as Reactivity from "effect/unstable/reactivity/Reactivity"
-import * as Client from "effect/unstable/sql/SqlClient"
-import type { Connection } from "effect/unstable/sql/SqlConnection"
-import { classifySqliteError, SqlError } from "effect/unstable/sql/SqlError"
-import * as Statement from "effect/unstable/sql/Statement"
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name"
+
+// `open` is still exported at runtime in v18, but is missing from the package's
+// root type declarations.
+interface OpenOptions {
+  name: string
+  location?: string
+  encryptionKey?: string
+}
+
+const open = (Sqlite as typeof Sqlite & {
+  readonly open: (options: OpenOptions) => Sqlite.DB
+}).open
 
 const classifyError = (cause: unknown, message: string, operation: string) =>
   classifySqliteError(cause, { message, operation })
@@ -35,6 +47,7 @@ const classifyError = (cause: unknown, message: string, operation: string) =>
 /**
  * Runtime identifier attached to SQLite React Native client values.
  *
+ * @stability unstable
  * @category type IDs
  * @since 4.0.0
  */
@@ -43,6 +56,7 @@ export const TypeId: TypeId = "~@effect/sql-sqlite-react-native/SqliteClient"
 /**
  * Type-level identifier for SQLite React Native client values.
  *
+ * @stability unstable
  * @category type IDs
  * @since 4.0.0
  */
@@ -51,10 +65,11 @@ export type TypeId = "~@effect/sql-sqlite-react-native/SqliteClient"
 /**
  * React Native SQLite client service interface, extending `SqlClient` with its configuration and marking `updateValues` as unsupported for SQLite.
  *
+ * @stability unstable
  * @category services
  * @since 4.0.0
  */
-export interface SqliteClient extends Client.SqlClient {
+export interface SqliteClient extends Client.Base {
   readonly [TypeId]: TypeId
   readonly config: SqliteClientConfig
 
@@ -65,14 +80,18 @@ export interface SqliteClient extends Client.SqlClient {
 /**
  * Service tag for the React Native SQLite client.
  *
+ * @stability unstable
  * @category services
  * @since 4.0.0
  */
-export const SqliteClient = Context.Service<SqliteClient>("@effect/sql-sqlite-react-native/SqliteClient")
+export const SqliteClient = Context.Service<SqliteClient, SqliteClient & Client.SqlClient>(
+  "@effect/sql-sqlite-react-native/SqliteClient"
+)
 
 /**
  * Configuration for a React Native SQLite client, including the database filename, optional location and encryption key, span attributes, and query/result name transforms.
  *
+ * @stability unstable
  * @category models
  * @since 4.0.0
  */
@@ -93,6 +112,7 @@ export interface SqliteClientConfig {
  * Use to switch React Native SQLite query execution to the asynchronous driver
  * API for a scoped effect.
  *
+ * @stability unstable
  * @category services
  * @since 4.0.0
  */
@@ -104,6 +124,7 @@ export const AsyncQuery = Context.Reference<boolean>(
 /**
  * Runs an effect with `AsyncQuery` enabled, causing React Native SQLite queries in that effect to use the asynchronous driver API.
  *
+ * @stability unstable
  * @category providing services
  * @since 4.0.0
  */
@@ -115,14 +136,15 @@ interface SqliteConnection extends Connection {}
 /**
  * Creates a scoped React Native SQLite client from the supplied configuration, using a single serialized connection and honoring `AsyncQuery` for query execution.
  *
+ * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
 export const make = (
   options: SqliteClientConfig
-): Effect.Effect<SqliteClient, never, Scope.Scope | Reactivity.Reactivity> =>
+): Effect.Effect<SqliteClient & Client.SqlClient, never, Scope.Scope | Reactivity.Reactivity> =>
   Effect.gen(function*() {
-    const clientOptions: Parameters<typeof Sqlite.open>[0] = {
+    const clientOptions: Parameters<typeof open>[0] = {
       name: options.filename
     }
     if (options.location) {
@@ -138,7 +160,7 @@ export const make = (
       undefined
 
     const makeConnection = Effect.gen(function*() {
-      const db = Sqlite.open(clientOptions) as DB
+      const db = open(clientOptions) as DB
       yield* Effect.addFinalizer(() => Effect.sync(() => db.close()))
 
       const run = (
@@ -168,14 +190,17 @@ export const make = (
       ) =>
         Effect.withFiber<Array<any>, SqlError>((fiber) => {
           if (fiber.getRef(AsyncQuery)) {
-            return Effect.tryPromise({
-              try: () => db.executeRaw(sql, params as Array<any>),
-              catch: (cause) =>
-                new SqlError({ reason: classifyError(cause, "Failed to execute statement (async)", "execute") })
-            })
+            return Effect.map(
+              Effect.tryPromise({
+                try: () => db.executeRaw(sql, params as Array<any>),
+                catch: (cause) =>
+                  new SqlError({ reason: classifyError(cause, "Failed to execute statement (async)", "execute") })
+              }),
+              (result) => result.rawRows
+            )
           }
           return Effect.try({
-            try: () => db.executeRawSync(sql, params as Array<any>),
+            try: () => db.executeRawSync(sql, params as Array<any>).rawRows,
             catch: (cause) => new SqlError({ reason: classifyError(cause, "Failed to execute statement", "execute") })
           })
         })
@@ -204,33 +229,26 @@ export const make = (
       })
     })
 
-    const semaphore = yield* Semaphore.make(1)
-    const connection = yield* makeConnection
-
-    const acquirer = semaphore.withPermits(1)(Effect.succeed(connection))
-    const transactionAcquirer = Effect.uninterruptibleMask((restore) => {
-      const fiber = Fiber.getCurrent()!
-      const scope = Context.getUnsafe(fiber.context, Scope.Scope)
-      return Effect.as(
-        Effect.tap(
-          restore(semaphore.take(1)),
-          () => Scope.addFinalizer(scope, semaphore.release(1))
-        ),
-        connection
-      )
+    const { acquirer, borrower, onCommitFailure, transactionAcquirer } = Client.makeSqliteAcquirers({
+      connection: Effect.succeed(yield* makeConnection),
+      semaphore: yield* Semaphore.make(1)
     })
 
     return Object.assign(
       (yield* Client.make({
+        driver: "sqlite-react-native",
         acquirer,
+        borrower,
         compiler,
         transactionAcquirer,
-        spanAttributes: [
-          ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
-          [ATTR_DB_SYSTEM_NAME, "sqlite"]
-        ],
+        onCommitFailure,
+        releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
+        spanAttributes: Object.entries({
+          [ATTR_DB_SYSTEM_NAME]: "sqlite",
+          ...options.spanAttributes
+        }),
         transformRows
-      })) as SqliteClient,
+      })) as SqliteClient & Client.SqlClient,
       {
         [TypeId]: TypeId,
         config: options
@@ -241,6 +259,7 @@ export const make = (
 /**
  * Builds a layer from an Effect `Config` value, providing both the React Native `SqliteClient` service and the generic `SqlClient` service.
  *
+ * @stability unstable
  * @category layers
  * @since 4.0.0
  */
@@ -261,6 +280,7 @@ export const layerConfig = (
 /**
  * Builds a layer from a React Native SQLite client configuration, providing both `SqliteClient` and the generic `SqlClient` service.
  *
+ * @stability unstable
  * @category layers
  * @since 4.0.0
  */
@@ -324,12 +344,12 @@ interface DB {
    * Same as `execute` except the results are not returned in objects but rather in arrays with just the values and not the keys
    * It will be faster since a lot of repeated work is skipped and only the values you care about are returned
    */
-  executeRaw: (query: string, params?: Array<any>) => Promise<Array<any>>
+  executeRaw: (query: string, params?: Array<any>) => Promise<RawQueryResult>
   /**
    * Same as `executeRaw` but it will block the JS thread and therefore your UI and should be used with caution
    * It will return an array of arrays with just the values and not the keys
    */
-  executeRawSync: (query: string, params?: Array<any>) => Array<any>
+  executeRawSync: (query: string, params?: Array<any>) => RawQueryResult
   /**
    * Get's the absolute path to the db file. Useful for debugging on local builds and for attaching the DB from users devices
    */
@@ -354,6 +374,10 @@ interface DB {
    * The database is hosted in turso
    */
   sync: () => void
+}
+
+interface RawQueryResult {
+  rawRows: Array<Array<any>>
 }
 
 interface QueryResult {

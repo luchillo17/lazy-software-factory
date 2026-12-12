@@ -1,11 +1,14 @@
+import { PgClient } from "@effect/sql-pg"
 import { assert, it } from "@effect/vitest"
-import { Effect, Exit, Fiber, Latch, Layer, Schema } from "effect"
-import * as PersistedCacheTest from "effect-test/unstable/persistence/PersistedCacheTest"
-import * as PersistedQueueTest from "effect-test/unstable/persistence/PersistedQueueTest"
-import * as SqlCleanupTest from "effect-test/unstable/persistence/SqlCleanupTest"
+import { Duration, Effect, Fiber, Latch, Layer, Redacted, Schema } from "effect"
+import * as PersistedCacheTest from "effect-test/persistence/PersistedCacheTest"
+import * as PersistedQueueSqlTest from "effect-test/persistence/PersistedQueueSqlTest"
+import * as PersistedQueueTest from "effect-test/persistence/PersistedQueueTest"
+import * as SqlCleanupTest from "effect-test/persistence/SqlCleanupTest"
+import * as Arr from "effect/Array"
+import { PersistedQueue, Persistence } from "effect/persistence"
+import { SqlClient } from "effect/sql"
 import { TestClock } from "effect/testing"
-import { PersistedQueue, Persistence } from "effect/unstable/persistence"
-import { SqlClient } from "effect/unstable/sql"
 import { PgContainer } from "./utils.ts"
 
 PersistedCacheTest.suite(
@@ -20,7 +23,13 @@ PersistedCacheTest.suite(
 
 PersistedQueueTest.suite(
   "sql-pg",
-  PersistedQueue.layerStoreSql().pipe(Layer.provide(PgContainer.layerClient))
+  PersistedQueue.layerStoreSql().pipe(Layer.provide(PgContainer.layerClient)),
+  { nonDeliveryWait: "250 millis" }
+)
+
+it.layer(PgContainer.layerClient, { timeout: "30 seconds" })(
+  "PersistedQueue SQL",
+  (it) => PersistedQueueSqlTest.suiteWith(it)
 )
 
 it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PersistedQueue SQL locks", (it) => {
@@ -43,9 +52,14 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PersistedQueue SQL
         isCustomId: false
       })
 
+      const takeOptions = {
+        name: "lock-refresh",
+        maxAttempts: 10,
+        retryDelay: () => Effect.succeed(Duration.zero)
+      }
       const acquired = Latch.makeUnsafe()
       const first = yield* Effect.scoped(Effect.gen(function*() {
-        yield* store1.take({ name: "lock-refresh", maxAttempts: 10 })
+        yield* store1.take(takeOptions)
         yield* acquired.open
         return yield* Effect.never
       })).pipe(Effect.forkScoped)
@@ -53,7 +67,7 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PersistedQueue SQL
       yield* acquired.await
 
       const second = yield* Effect.scoped(
-        store2.take({ name: "lock-refresh", maxAttempts: 10 })
+        store2.take(takeOptions)
       ).pipe(Effect.forkScoped)
 
       yield* Effect.sleep("1500 millis")
@@ -64,7 +78,7 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PersistedQueue SQL
       assert.deepStrictEqual(received.element, element)
     }).pipe(TestClock.withLive))
 
-  it.effect("counts malformed JSON as an attempt and continues", () =>
+  it.effect("dead-letters malformed JSON and continues", () =>
     Effect.gen(function*() {
       const tableName = "effect_queue_invalid_json"
       const store = yield* PersistedQueue.makeStoreSql({
@@ -91,19 +105,150 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PersistedQueue SQL
       yield* sql`UPDATE ${table} SET element = ${"{"} WHERE id = ${poisonId}`
       yield* queue.offer("valid")
 
-      const malformed = yield* Effect.exit(queue.take(Effect.succeed, { maxAttempts: 1 }))
-      assert.isTrue(Exit.isFailure(malformed))
+      // the malformed element is skipped and the next one is delivered
+      const value = yield* queue.take(Effect.succeed)
+      assert.strictEqual(value, "valid")
 
       const rows = yield* sql<{
+        readonly state: string
         readonly attempts: number
         readonly last_failure: string | null
-      }>`SELECT attempts, last_failure FROM ${table} WHERE id = ${poisonId}`
-      assert.strictEqual(rows[0].attempts, 1)
+      }>`SELECT state, attempts, last_failure FROM ${table} WHERE id = ${poisonId}`
+      assert.strictEqual(rows[0].state, "failed")
+      assert.strictEqual(Number(rows[0].attempts), 1)
       assert.isNotNull(rows[0].last_failure)
-
-      const value = yield* queue.take(Effect.succeed, { maxAttempts: 1 })
-      assert.strictEqual(value, "valid")
     }).pipe(TestClock.withLive))
+
+  it.effect("processes elements exactly once across two workers", () =>
+    Effect.gen(function*() {
+      const options = {
+        tableName: "effect_queue_two_workers",
+        pollInterval: "10 millis"
+      } as const
+      const makeQueue = Effect.fnUntraced(function*(store: PersistedQueue.PersistedQueueStore["Service"]) {
+        const factory = yield* PersistedQueue.makeFactory.pipe(
+          Effect.provideService(PersistedQueue.PersistedQueueStore, store)
+        )
+        return yield* factory.make({ name: "two-workers", schema: Schema.Number })
+      })
+      const queue1 = yield* makeQueue(yield* PersistedQueue.makeStoreSql(options))
+      const queue2 = yield* makeQueue(yield* PersistedQueue.makeStoreSql(options))
+
+      const total = 20
+      yield* Effect.forEach(
+        Array.from({ length: total }, (_, i) => i),
+        (n) => queue1.offer(n),
+        { concurrency: 8, discard: true }
+      )
+
+      const seen = new Map<number, number>()
+      const worker = (queue: typeof queue1) =>
+        queue.take((n) =>
+          Effect.sync(() => {
+            seen.set(n, (seen.get(n) ?? 0) + 1)
+          })
+        ).pipe(Effect.forever, Effect.forkScoped)
+      yield* worker(queue1)
+      yield* worker(queue1)
+      yield* worker(queue2)
+      yield* worker(queue2)
+
+      yield* waitFor(() => Effect.sync(() => seen.size === total))
+
+      assert.strictEqual(seen.size, total)
+      for (const [n, count] of seen) {
+        assert.strictEqual(count, 1, `deliveries for element ${n}`)
+      }
+    }).pipe(TestClock.withLive), { timeout: 30000 })
+
+  it.effect("dead-letters elements from workers that crashed on the final attempt", () =>
+    Effect.gen(function*() {
+      const tableName = "effect_queue_crash_exhausted"
+      const store = yield* PersistedQueue.makeStoreSql({
+        tableName,
+        pollInterval: "10 millis",
+        lockExpiration: "500 millis",
+        lockRefreshInterval: "200 millis"
+      })
+      const factory = yield* PersistedQueue.makeFactory.pipe(
+        Effect.provideService(PersistedQueue.PersistedQueueStore, store)
+      )
+      const queue = yield* factory.make({ name: "crash-exhausted", schema: Schema.Number, maxAttempts: 1 })
+      const sql = (yield* SqlClient.SqlClient).withoutTransforms()
+      const table = sql(tableName)
+
+      const id = yield* queue.offer(1)
+      // the final attempt was claimed by a worker that crashed, so no
+      // finalizer will ever settle this element
+      yield* sql`
+        UPDATE ${table}
+        SET acquired_by = ${crypto.randomUUID()}, acquired_at = NOW(), attempts = 1
+        WHERE id = ${id}
+      `
+
+      // an active taker runs the periodic pass that flips such rows to failed
+      const fiber = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
+
+      const state = () =>
+        sql<{ readonly state: string; readonly last_failure: string | null }>`
+          SELECT state, last_failure FROM ${table} WHERE id = ${id}
+        `.pipe(Effect.map((rows) => rows[0]))
+      yield* waitFor(() => state().pipe(Effect.map((row) => row.state === "failed")))
+
+      const row = yield* state()
+      assert.strictEqual(row.state, "failed")
+      assert.include(row.last_failure ?? "", "Lock expired after final attempt")
+      assert.isUndefined(fiber.pollUnsafe())
+    }).pipe(TestClock.withLive), { timeout: 20000 })
+})
+
+const appRole = "queue_app"
+
+const AppClient = Layer.unwrap(Effect.gen(function*() {
+  const container = yield* PgContainer
+  return PgClient.layer({
+    host: container.getHost(),
+    port: container.getPort(),
+    database: container.getDatabase(),
+    username: appRole,
+    password: Redacted.make(appRole)
+  })
+}))
+
+it.layer(PgContainer.layerClient.pipe(Layer.provideMerge(PgContainer.layer)), { timeout: "30 seconds" })(
+  "PersistedQueue SQL with a DML-only role",
+  (it) => {
+    it.effect("starts from a table migrated by an owner connection", () =>
+      Effect.gen(function*() {
+        yield* Layer.build(PersistedQueue.layerMigrationsSql())
+        const sql = yield* SqlClient.SqlClient
+        // no access to the migration history table
+        yield* sql.unsafe(`CREATE ROLE ${appRole} LOGIN PASSWORD '${appRole}'`)
+        yield* sql.unsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON effect_queue TO ${appRole}`)
+        yield* sql.unsafe(`GRANT USAGE ON SEQUENCE effect_queue_sequence_seq TO ${appRole}`)
+
+        const value = yield* Effect.gen(function*() {
+          const factory = yield* PersistedQueue.PersistedQueueFactory
+          const queue = yield* factory.make({ name: "jobs", schema: Schema.String })
+          yield* queue.offer("job")
+          return yield* queue.take(Effect.succeed)
+        }).pipe(
+          Effect.provide(PersistedQueue.layer.pipe(
+            Layer.provide(PersistedQueue.layerStorageSql({ pollInterval: "10 millis" })),
+            Layer.provide(AppClient)
+          ))
+        )
+        assert.strictEqual(value, "job")
+      }).pipe(TestClock.withLive))
+  }
+)
+
+// polls a condition on the live clock until it holds or the rounds run out
+const waitFor = Effect.fnUntraced(function*<E>(condition: () => Effect.Effect<boolean, E>) {
+  for (let i = 0; i < 100; i++) {
+    if (yield* condition()) return
+    yield* Effect.sleep(100)
+  }
 })
 
 it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("Persistence SQL cleanup", (it) => {
@@ -130,10 +275,11 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("Persistence SQL cl
         value: "{}",
         expires: SqlCleanupTest.expiredAtEpoch
       }))
+      assert(Arr.isArrayNonEmpty(entries))
       yield* sql`INSERT INTO ${table} ${sql.insert(entries)}`.unprepared
       yield* sql`
         INSERT INTO ${table} (store_id, id, value, expires)
-        VALUES ('live', 'live', '{}', NULL), ('live', 'future', '{}', ${SqlCleanupTest.futureExpiresAt})
+        VALUES ('live', 'live', '{}', NULL), ('live', 'future', '{}', ${BigInt(SqlCleanupTest.futureExpiresAt)})
       `
 
       yield* Layer.build(Persistence.layerBackingSql).pipe(TestClock.withLive)

@@ -36,20 +36,27 @@ const fakeAgent = (opts: {
   readonly agentId: string;
   readonly onSend: (prompt: string) => Promise<RunResult>;
   readonly onDispose?: () => void;
-}): SDKAgent =>
-  ({
-    agentId: opts.agentId,
-    model: undefined,
-    send: async (message: string) => fakeRun(await opts.onSend(message)),
-    close: () => undefined,
-    reload: async () => undefined,
-    [Symbol.asyncDispose]: async () => {
-      opts.onDispose?.();
-    },
-    listArtifacts: async () => [],
-    downloadArtifact: async () => Buffer.alloc(0),
-    getUsage: async () => ({}) as never,
-  }) as SDKAgent;
+}): SDKAgent => ({
+  agentId: opts.agentId,
+  model: undefined,
+  send: async (message) => {
+    if (typeof message !== "string") throw new Error("Expected text prompt");
+    return fakeRun(await opts.onSend(message));
+  },
+  close: () => undefined,
+  reload: async () => undefined,
+  [Symbol.asyncDispose]: async () => {
+    opts.onDispose?.();
+  },
+  listArtifacts: async () => [],
+  downloadArtifact: async () => Buffer.alloc(0),
+  getUsage: async () => {
+    throw new Error("getUsage unused");
+  },
+  summarize: async () => {
+    throw new Error("summarize unused");
+  },
+});
 
 describe("Cursor AgentProvider", () => {
   it.effect(
@@ -249,7 +256,11 @@ describe("Cursor AgentProvider", () => {
     () =>
       Effect.gen(function* () {
         const resumes = yield* Ref.make<
-          Array<{ agentId: string; apiKey?: string; cwd?: string }>
+          Array<{
+            agentId: string;
+            apiKey?: AgentOptions["apiKey"];
+            cwd?: string;
+          }>
         >([]);
 
         const sdkLayer = Layer.succeed(
