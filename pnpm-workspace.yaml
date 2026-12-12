@@ -5,6 +5,10 @@ packages:
 autoInstallPeers: true
 strictPeerDependencies: false
 
+# Remove when Nx moves off its exact minimatch 11.0.8 pin.
+overrides:
+  "minimatch@11.0.8": "11.0.12"
+
 allowBuilds:
   esbuild: true
   msgpackr-extract: false
