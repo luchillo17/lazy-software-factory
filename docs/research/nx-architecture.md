@@ -1,0 +1,52 @@
+# Nx conventions and evidence for the engineering Factory
+
+Research for [Which Nx generators and architecture checks should the Factory use?](https://github.com/luchillo17/lazy-software-factory/issues/134) · 12 December 2026 · Nx 24.1.1
+
+**Start with the four existing packages.** Have the Test agent check TypeScript reference drift, dependency direction and the existing root checks. Retain the full checks while measuring affected selection. Add a generator only when multiple real changes repeat the same decisions.
+
+Nx’s [Autonomous Agents at Scale](https://nx.dev/blog/ai-agents-and-continuity) identifies two handoffs worth reducing. Give Build the relevant dependency context up front and return CI failures to the same work item. The Factory can do both locally. Orchestration owns Gates under [ADR 0005](../adr/0005-agents-propose-orchestration-gates.md). Independent Review still judges whether a caller can request an outcome, replace the implementation and preserve observable failures, ordering and cleanup. A human decides exceptions, extraction and merge. See the [deep module decision](https://github.com/luchillo17/lazy-software-factory/issues/128#issuecomment-7650246887) and [ADR 0002](../adr/0002-nx-monorepo-extractable-packages.md).
+
+## What to automate
+
+| Tool | Useful scope | When to use it |
+| --- | --- | --- |
+| [Installed JS generator](https://nx.dev/docs/technologies/typescript/generators) | `pnpm exec nx g @nx/js:library` accepts directory, import path, tags and test runner. Preview with `--dry-run`, then inspect exports and the diff. | After an independent consumer justifies extraction. Follow [workspace guidance](../../AGENTS.md) for new projects. Start smaller changes inside the existing owner. |
+| [Composed local generator](https://nx.dev/docs/kb/composing-generators) | Wrap the upstream generator to apply stable defaults and validate names, tags and exports. | When a second approved extraction repeats manual fixes or introduces the same drift. Test the generated public contract and a conflicting invocation. Avoid placeholder layers and per-file test requirements. |
+| [Sync generators](https://nx.dev/docs/concepts/sync-generators) | Maintain mechanically derived files. Task sync runs with associated targets. Global sync requires an explicit command. | Use the existing `@nx/js:typescript-sync` first. Build may apply `nx sync` and inspect the diff. Test and CI run `nx sync:check`. Add custom sync only for recurring drift with one authoritative input and a second run producing no edits. |
+| [Conformance](https://nx.dev/docs/reference/conformance/overview) | `@nx/conformance/enforce-project-boundaries` checks cycles and tag constraints on discovered project edges across languages. | First choice for project direction here. Install the matching plugin in a future change, configure rules and use check-only `nx conformance:check`. Plain `nx conformance` can write fixes. |
+| [ESLint boundaries](https://nx.dev/docs/features/enforce-module-boundaries) and [package exports](https://nodejs.org/api/packages.html#package-entry-points) | `@nx/enforce-module-boundaries` checks JS/TS imports and constraints while linting. Explicit exports define allowed package specifiers. | Prefer lint diagnostics when a lint pipeline already exists. Add a resolver-aware entry-point check for source paths and aliases. Direct filesystem access can bypass exports. |
+
+## First proof on this repository
+
+Probes ran on Windows with local Bun and cache changes atop `d2e9b0b4`. This branch contains the research only. The checkout used the pinned [root tooling](../../package.json) and [Nx configuration](../../nx.json). `pnpm exec nx sync:check` passed. Runtime’s resolved build registers TypeScript sync. `pnpm exec nx show projects --withTarget lint --json` returned an empty list. The root scripts run typecheck and test across projects. Neither Conformance nor the Nx ESLint plugin is a direct dependency.
+
+1. Reuse the existing `scope:*` tags. The local project graph shows [ADW](../../packages/adw/package.json) depending on [Runtime](../../packages/runtime/package.json), [Git host](../../packages/git-host/package.json) and the [worker protocol](../../packages/adw-worker/package.json). Runtime depends on the protocol. The other two have no workspace dependencies. Start by forbidding paths from Runtime or the protocol into ADW policy and rejecting cycles. Check missing or changed scope tags against trusted policy. A new edge merits review before freezing the whole observed graph into an allowlist.
+2. Check the specifier as well as the edge. A fixture importing `@lazy-software-factory/runtime/sandbox` from ADW should pass. A private Runtime source import from the same caller should fail even though the project edge is allowed. Exercise relative escapes, aliases, re-exports, a reverse dependency and a cycle. Report file, line, resolved owner, rule and permitted entry point. Include root scripts in the scan. Inventory the [three existing script imports and Host path fallback](https://github.com/luchillo17/lazy-software-factory/issues/128#issuecomment-7650246887) individually before blocking them. Review computed paths and exceptions manually.
+3. Start with the graph and sync probes in CI alongside the current checks. Prove the negative fixtures before making new rules mandatory. Keep policy and required checks pinned to the trusted Factory when evaluating its successor. A candidate that removes a check must trigger review. This note adds no enforcement.
+
+## Collect evidence without model turns
+
+Run the pinned CLI in the Sandbox through the [ADW worker](../adr/0016-sandbox-resident-adw-worker.md). Prefix commands below with `pnpm exec`. Decode the JSON in a Code agent and validate its shape against the installed version.
+
+- **Inventory.** Use `nx show projects --json` and `nx show project <name> --json` for roots, tags, inferred targets, inputs, outputs and sync. Read `graph.dependencies` from `nx graph --print` and follow reverse edges for consumers. [Nx graph reference](https://nx.dev/docs/features/explore-graph)
+- **Plan.** Use `nx affected -t typecheck test --base=<base> --head=<candidate> --graph=stdout` for committed CI revisions. For a pending worktree use the base alone with no head override, or supply the complete change list via `--stdin`, including deletes, unstaged and untracked files. In 24.1.1 read task IDs from `tasks.tasks` and prerequisite IDs from `tasks.dependencies[taskId][].id`. Keep continuous dependencies separate. [Affected selection](https://nx.dev/docs/features/ci-features/affected) and [CLI reference](https://nx.dev/docs/reference/nx-commands)
+- **Execute.** Run the required root scripts independently and collect all exit codes and redacted diagnostics per [ADR 0013](../adr/0013-test-agent-parallel-check-gates.md). A graph preview executes zero tasks. When per-task evidence is needed, a local [postTasksExecution hook](https://nx.dev/docs/kb/task-running-lifecycle) exposes `context.taskResults` keyed by task ID, including status and code. Distinguish execution, local or remote hit, skipped, stopped and failed. Keep the process outcome authoritative and flag missing required results. Avoid parsing terminal summaries or inferring hits from timing.
+- **Bind.** Store trusted policy revision, candidate commit plus pending-content digest, base, tool versions, commands, planned tasks, actual results and redacted failure locations. Send Build one combined failure report. Rerun Gates and obtain fresh Review for a changed candidate. Reuse valid computations independently of approval.
+
+### Observed previews
+
+With Cloud disabled, `pnpm exec nx affected -t typecheck test --files=<path> --graph=stdout` produced these synthetic plans. Each included three prerequisite builds for worker, Git host and Runtime.
+
+| Simulated changed path | Projects selected for both typecheck and test | Total tasks |
+| --- | --- | ---: |
+| `packages/adw-worker/src/index.ts` | worker, Runtime, ADW | 9 |
+| `packages/runtime/src/host-sandbox.spec.ts` | Runtime, ADW | 7 |
+| `scripts/adw.ts` | ADW | 5 |
+
+[This workspace](../../nx.json) keeps `affected.legacy: true`. The spec-only preview illustrates project-based selection. Nx 24’s [task-based selection](https://nx.dev/docs/features/ci-features/affected) depends on declared inputs and outputs. Ordering alone cannot carry a change. Compare both modes against full runs for source, specs, shared config, lockfile and root scripts before narrowing Gates. Fall back to full checks on missing history, uncertain coverage or an unexplained empty plan.
+
+## Cache, offline use and portability
+
+- Preserve inferred inputs with `"..."` and declare additional relevant files, runtime versions, OS, architecture, environment and output paths. The local cache changes extend [ADW test inputs](../../packages/adw/package.json) to cover skills, scripts, launchers, Bun configuration and Node platform details. Include Bun’s version when it affects behavior. Compare a cold run, a restored run and `--skipNxCache` in clean output directories. Verify outcomes and artifact hashes, then change one relevant input and prove a miss. Keep real Docker tests, live services, Agent calls and Ship uncached. [Nx cache requirements](https://nx.dev/docs/features/cache-task-results) and [input reference](https://nx.dev/docs/reference/inputs)
+- Local CLI, generators, graph, cache and checks can run with a pre-provisioned toolchain and dependencies. [Nx 24.1 made Conformance and Owners MIT licensed](https://nx.dev/blog/nx-24-1-release). No license key is needed for these checks. [Nx Cloud services and enterprise hosting](https://nx.dev/pricing) have separate plans. Keep remote caching, distributed execution and Self-Healing CI optional. Set [`NX_NO_CLOUD=true`](https://nx.dev/docs/reference/environment-variables) for local runs. Test genuine offline operation with network disabled and doubles. Pre-provision dependencies because the [install hook](../../scripts/ensure-gh-stack.ts) can attempt a download. The preview verified Cloud-disabled selection only.
+- For a non-Nx target, retain [Workspace provision and Test agent discovery](../../CONTEXT.md). Run the target’s check-only scripts through its package manager. Preserve the same revision and exit evidence, mark graph data unavailable and fail explicitly when no checks exist. Require no Nx installation or hosted account.
