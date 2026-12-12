@@ -36,7 +36,6 @@ fallow dead-code --format json --quiet
 ```
 
 Only create a config when you need to:
-
 - Change rule severity levels for incremental adoption
 - Add custom ignore patterns or ignore dependencies
 - Specify additional entry points not auto-detected
@@ -56,16 +55,18 @@ fallow dead-code | grep "unused"
 fallow dead-code --format json --quiet
 ```
 
-The `--quiet` flag suppresses progress bars on stderr. Without it, stderr output may interfere with stdout parsing.
+The `--quiet` flag suppresses progress bars on stderr. Keep stderr separate from stdout when parsing JSON.
 
 ---
 
-## `--changed-since` Shows Only New Issues
+<a id="--changed-since-shows-only-new-issues"></a>
 
-The `--changed-since` flag limits analysis to files modified since a git ref. It only reports issues in those files, not all issues in the project. Works with both `dead-code` and `dupes`.
+## `--changed-since` Scopes Findings to Changed Files
+
+The `--changed-since` flag scopes findings to files modified since a git ref. It works with both `dead-code` and `dupes`. Existing findings in those files can remain; dead-code dependency findings remain project-wide. Use `fallow audit --gate new-only` to distinguish introduced findings from inherited ones.
 
 ```bash
-# This only shows issues in files changed since main
+# File-scoped findings are limited to files changed since main
 fallow dead-code --format json --quiet --changed-since main
 
 # Same for duplication, only clone groups involving changed files
@@ -110,10 +111,10 @@ fallow dead-code --format json --quiet
 
 ## Syntactic Analysis: No TypeScript Compiler
 
-Fallow uses Oxc for pure syntactic analysis. It does not run the TypeScript compiler. This means:
+Default analysis uses Oxc for syntactic references. The optional `--type-aware` mode adds TypeScript checker evidence. Syntactic analysis has these limits:
 
 - **Fully dynamic imports** (`import(variable)`) are not resolved. Only static strings, template literals with static prefixes, `import.meta.glob`, and `require.context` patterns
-- **Value-level type narrowing** is not performed. Fallow can't know that `if (x instanceof Foo)` means `Foo` is "used"
+- **General type narrowing** is outside syntactic analysis. Fallow does recognize `if (x instanceof Foo)` guards and credits member calls on `x` as uses of `Foo` members
 - **Conditional exports** based on runtime values are not analyzed
 - **Function overload signatures are deduplicated**: TypeScript function overloads (multiple signatures for the same function name) are merged into a single export. They are not reported as separate unused exports
 
@@ -122,7 +123,7 @@ Fallow uses Oxc for pure syntactic analysis. It does not run the TypeScript comp
 import(`./locales/${lang}.json`);
 
 // RESOLVED: import.meta.glob
-const modules = import.meta.glob("./modules/*.ts");
+const modules = import.meta.glob('./modules/*.ts');
 
 // NOT RESOLVED: fully dynamic
 const mod = import(someVariable);
@@ -143,40 +144,44 @@ Fallow fully resolves `export *` and named re-export chains through barrel files
 
 ```typescript
 // src/utils.ts
-export const helper = () => {}; // NOT flagged, used via barrel chain
+export const helper = () => {};  // NOT flagged, used via barrel chain
 
 // src/index.ts (barrel)
-export * from "./utils";
+export * from './utils';
 
 // src/app.ts
-import { helper } from "./index"; // Resolves through the chain
+import { helper } from './index';  // Resolves through the chain
 ```
 
-If an export IS flagged as unused despite being in a barrel file, it means no downstream consumer actually imports it. The barrel file re-exports it, but nobody uses it from there.
+A re-export alone does not prove that an export is used. If Fallow reports an export from a barrel, trace its consumers before removal. Dynamic imports and external callers may be outside static analysis.
 
 ---
 
 ## Exit Code 1 vs 2
 
-| Code | Meaning                                                          | Action                    |
-| ---- | ---------------------------------------------------------------- | ------------------------- |
-| 0    | No error-severity issues                                         | Success                   |
-| 1    | Error-severity issues found                                      | Review findings           |
-| 2    | Runtime error (`fix` without `--yes` in non-TTY, invalid config) | Fix config or add `--yes` |
+| Code | Meaning | Action |
+|------|---------|--------|
+| 0 | No error-severity issues | Success |
+| 1 | Error-severity issues found | Review findings |
+| 2 | Runtime error (`fix` without `--yes` in non-TTY, invalid config) | Fix config or add `--yes` |
 
-Exit code 1 is triggered by issues with `"error"` severity in the rules config. Without a rules section, all issue types default to `"error"`. Use the rules system to control which issues fail CI:
+Error-severity findings can trigger exit code 1. Default severity varies by rule: some rules default to `"warn"` or `"off"`. Use the rules system to control which findings fail CI:
 
 ```jsonc
-// Only fail on unused files and deps, warn on everything else
+// Warn on unused exports and types; other rules keep their defaults
 {
   "rules": {
     "unused-files": "error",
     "unused-dependencies": "error",
     "unused-exports": "warn",
-    "unused-types": "warn",
-  },
+    "unused-types": "warn"
+  }
 }
 ```
+
+Exit code 1 always means that an enforced gate failed. A load warning or a workspace diagnostic (for example `node-modules-missing` or a tsconfig `extends` that does not resolve) never changes the exit code. The only exceptions are `source-parse-degraded` and `source-nesting-too-deep` with `--fail-on-parse-error`. To find the gate, read `gate_outcomes` in the JSON output and look for an entry with `status: "fail"` and `enforced: true`. Under `--quiet` and in every machine format, fallow also prints one stderr line that names the failed gates, for example `[X] Exit code 1: gate health-findings (3 at or above error) failed.` On `health`, the `complexity-*` rules default to `error`, so each complexity finding fails the run. Set them to `warn` or pass `--report-only` to report without a failure.
+
+Bare `fallow` in a machine format (`json`, `sarif`, `codeclimate`, the GitHub formats, and the comment and review formats) exits 0 on findings. `fallow dead-code --format json` exits 1 on the same findings. The bare machine run reports only, because the GitHub Action and the GitLab template read its JSON output and not its exit code. Its `gate_outcomes` entries then have `status: "fail"` and `enforced: false`, and stderr has one line, also under `--quiet`, for example `[W] Exit code 0: gate error-severity-findings (2 at or above error) failed, but bare fallow does not enforce it in --format json. To exit 1 on it, pass --fail-on-issues.` To gate on a bare machine run, pass `--fail-on-issues` or `--ci`.
 
 ---
 
@@ -210,18 +215,18 @@ fallow dead-code --format json --quiet --save-baseline fallow-baselines/dead-cod
 fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.json --fail-on-issues
 ```
 
-Commit the baseline file to your repo. Update it periodically as you fix existing issues.
+Commit the baseline file to your repo. When a fix removes a finding or lowers a health finding severity, its entry stays in the file until you prune it. `fallow baselines prune` removes entries that match no current finding, tightens downgraded health severity buckets (reported in `tightened[]`), and never adds an entry, so it is safe to run after each fix. It reads the paths in `baselines.deadCode`, `baselines.health` and `baselines.dupes`. A prune runs in one mode and refuses a file saved in another mode, because the run cannot see the findings of that file. For a file saved with `--production` or `--include-entry-exports`, pass the same flag to the prune. When other configured baselines use a different mode, pass `--only <dead-code|health|dupes>` to select only the matching kinds. The refusal exits 2 and prints the command to use. Do not save the file again to clear a refusal without a review of its findings.
 
 ---
 
 ## Duplication Modes Affect What's Detected
 
-The detection mode significantly affects results. Choose based on your needs:
+Each detection mode normalizes different syntax. Choose the mode that fits the comparison:
 
 ```bash
 # strict: exact token match only
 fallow dupes --format json --quiet --mode strict
-# Catches: copy-pasted code with zero changes
+# Catches: identical duplicated code with zero changes
 
 # mild (default): syntax normalized
 fallow dupes --format json --quiet --mode mild
@@ -237,6 +242,10 @@ fallow dupes --format json --quiet --mode semantic
 ```
 
 `semantic` mode produces the most findings but may include false positives where similar structure is coincidental.
+
+Use `--near` separately when you want function-level clones with small inserted,
+removed, or changed regions. Exact detection still follows `--mode`; near
+detection uses semantic shingles and reports a `similarity` value.
 
 ---
 
@@ -304,9 +313,18 @@ const handler = createStandardHandler(config);
 
 // CORRECT: suppress all duplication in a file
 // fallow-ignore-file code-duplication
+
+// CORRECT: suppress only one clone, with the reason next to the code
+// fallow-ignore-start code-duplication -- one field block per locale
+export const en = { title: "", body: "", footer: "" };
+// fallow-ignore-end code-duplication
 ```
 
-This is separate from the dead code suppression tokens. See the full list of valid tokens in the [CLI Reference](cli-reference.md#inline-suppression-comments).
+A next-line marker removes each clone instance that touches the next line. A clone of the code above often ends on that line, so the marker can hide a neighbor clone too. A range removes only the clones inside it, and cuts a neighbor clone at the range border. A cut part below `minTokens` or `minLines` is not reported.
+
+Wrap the whole block or function in the range, not the line range that `fallow dupes` reports. The reported ranges of neighbor clones share border lines. Put each range marker on its own line: a marker after code on the same line has no effect and shows as `not_own_line`. Ranges support only `code-duplication`: `fallow dupes` reports a range marker with another kind, with no kind, an end with no start, a nested start, and a start with no end in `range_marker_problems`, and such a marker has no effect. A cut neighbor clone has new lines and content, so it can show as a new clone in a baseline gate and needs a new `ignoredClones` key. Save the baseline again after you add a range.
+
+This is separate from the dead code suppression tokens. See the full list of valid tokens in the [inline suppression reference](cli/inline-suppression.md).
 
 ---
 
@@ -328,13 +346,13 @@ If you use utility decorators that DO NOT imply reflective use (Playwright's `@s
 ```jsonc
 // .fallowrc.json
 {
-  "ignoreDecorators": ["@step"],
+  "ignoreDecorators": ["@step"]
 }
 ```
 
 Conservative semantics: a method carrying any decorator NOT in the list still gets skipped. So `@step` + `@Inject` on the same method stays treated as framework-managed. Matching rule: entries containing `.` (`"decorators.log"`) match the full dotted path; bare entries (`"step"` or `"decorators"`) match the leftmost segment, so a single bare `"decorators"` entry collapses an entire `@decorators.*` namespace. Both `"@step"` and `"step"` round-trip equivalently. Unmatched entries (a decorator name in the config that never appears in your codebase) surface as a one-time warning at end of run.
 
-The default empty list preserves today's skip-all behavior, so existing NestJS / Angular / TypeORM projects see no change.
+With the default empty list every decorated method is treated as framework-managed, which is what NestJS, Angular, and TypeORM projects need.
 
 ### Angular `@Input()` / `@Output()` are still covered by the component rules
 
@@ -344,7 +362,7 @@ The skip above applies only to generic `unused-class-member` detection. The dedi
 
 ## JSDoc Visibility Tags Keep Exports Alive
 
-Exports annotated with `/** @public */`, `/** @internal */`, `/** @beta */`, `/** @alpha */`, or `/** @api public */` are never reported as unused. This is designed for library authors whose exports are consumed by external projects not visible to fallow.
+By default, exports annotated with `/** @public */`, `/** @internal */`, `/** @beta */`, `/** @alpha */`, or `/** @api public */` are never reported as unused. This is designed for library authors whose exports are consumed by external projects not visible to fallow.
 
 ```typescript
 // NOT flagged: @public annotation
@@ -374,6 +392,16 @@ export const notProtected = () => {};
 
 Only `/** */` JSDoc block comments are recognized. Line comments (`// @public`) are ignored.
 
+The `keepExportTags` config key selects the tags that keep an export. The default is all four tags. When a project uses `@internal`, `@alpha` or `@beta` for code that no consumer outside the project uses (for example `/** @internal Exported for tests. */`), set the key to `["public"]`. fallow then checks those exports like untagged exports:
+
+```jsonc
+{
+  "keepExportTags": ["public"]
+}
+```
+
+`fallow dead-code --trace <file>:<export>` names the tag when a tag keeps an export with no consumer (`kept_by_tag` in JSON). When you remove an export that the strict setting reports, also remove its stale `@internal` comment.
+
 ---
 
 ## `@expected-unused` JSDoc Tag for Intentional Dead Code
@@ -402,7 +430,7 @@ Fallow detects `// fallow-ignore` comments and `@expected-unused` JSDoc tags tha
 ```typescript
 // STALE: the export below is actually used now
 // fallow-ignore-next-line unused-export
-export const helper = () => {}; // imported in app.ts
+export const helper = () => {};  // imported in app.ts
 ```
 
 Use `--stale-suppressions` to filter for only stale suppression findings. The `stale-suppressions` rule defaults to `warn`. Set to `error` in CI to enforce suppression hygiene:
@@ -410,8 +438,8 @@ Use `--stale-suppressions` to filter for only stale suppression findings. The `s
 ```jsonc
 {
   "rules": {
-    "stale-suppressions": "error",
-  },
+    "stale-suppressions": "error"
+  }
 }
 ```
 
@@ -437,6 +465,30 @@ Fallow treats `Config` and `Result` in `./types.ts` as used. Works with `@param`
 
 ---
 
+## Command File Arguments Are Entry Points
+
+A file that a command names in a `package.json` script, a CI file (GitHub Actions, GitLab CI), a Dockerfile, a Procfile, or `fly.toml` becomes an entry point: `node scripts/seed.ts` keeps `scripts/seed.ts` and its imports reachable.
+
+Formatters, linters, and checkers are the exception. They read their file arguments but do not run them, so `eslint src/a.ts`, `prettier --check "**/*.ts"`, `oxlint src/`, `biome check`, `stylelint`, `textlint`, and similar tools make no entry points. This applies to the common package-manager and wrapper forms (`npx`, `pnpm exec`, `pnpm --filter web exec`, `pnpm -r exec`, `yarn run`, `cross-env`, `dotenv -e .env --`, `varlock run --`), and to a call of a script that runs the tool (`npm run lint -- src/a.ts`, `npm run lint src/a.ts`, `yarn lint src/a.ts`). The tool stays a used dependency, its `--config` file stays tracked, and a module that it loads through a flag (`eslint -f ./fmt.js`, `prettier --plugin=./plugin.mjs`) stays reachable.
+
+A command in a workspace package that the command selects resolves its file arguments against the directory of that package. `yarn workspace web node scripts/a.ts`, `pnpm --filter web exec tsx scripts/a.ts`, `npm exec -w web -- tsx scripts/a.ts`, and a call of a script of that package (`npm run -w web gen -- scripts/a.ts`) make `scripts/a.ts` of the `web` package an entry point. A pnpm filter can be a name, a name glob (`'@acme/*'`), a directory (`./packages/*`, `{packages/web}`), or an exclusion (`'!web'`). A selection of several packages resolves the file in each package where the file exists. This includes every package: `pnpm -r exec tsx scripts/a.ts`, `yarn workspaces foreach -A exec tsx scripts/a.ts` (narrowed by `--include` and `--exclude`), `yarn workspaces run gen scripts/a.ts`, and `npm --workspaces run gen -- scripts/a.ts`. `yarn workspaces foreach -A` also runs in the root package, as yarn berry does, and its `--include` and `--exclude` match a workspace name or directory (`.` is the root). `pnpm -w` also selects the root package. `--include-workspace-root` adds the root package: in pnpm to `-r` and to a filter that only excludes packages (`--filter '!web'`), and in npm to every workspace selection (`-w web`, `--workspaces`). Without it, `pnpm -r`, `yarn workspaces run`, and `npm --workspaces` leave out the root package. From a workspace package, `npm --workspaces` selects only that package. A `start` script that calls a script in selected packages (`pnpm -r run serve`, `pnpm -C packages/web run serve`) makes that script a runtime script of each package. A script call in the directory of a workspace package (`pnpm -C packages/web run gen scripts/a.ts`, `npm --prefix packages/web run gen -- scripts/a.ts`, `yarn --cwd packages/web gen scripts/a.ts`) runs the script of that package with the forwarded arguments. The formatter and linter rule above still applies in each selected package.
+
+A command that runs in workspace packages that Fallow cannot resolve makes no entry points, because those packages resolve the paths against their own directories. This covers the pnpm dependency and changed-package filters (`web...`, `[origin/main]`), the other `yarn workspaces foreach` selections (`--since`, `--recursive`, `--from`, `--worktree`, `--no-private`), and task runners (`turbo run lint -- src/a.ts`, `nx`, `lerna`). The binary stays a used dependency. A command in another directory (`pnpm -C docs exec tsx scripts/a.ts`, `npm --prefix`, `yarn --cwd`) resolves its file arguments against that directory. `yarn node <file>` runs the file with Node.js, also after `yarn --cwd <dir>` and `yarn workspace <name>`.
+
+A declared script with the name of a tool runs instead of the tool. With `"eslint": "node tools/check.js"`, `yarn eslint src/a.ts` keeps `src/a.ts` as an entry point.
+
+For another command whose file arguments are data, list it in `ignoreCommandEntries`:
+
+```jsonc
+{
+  "ignoreCommandEntries": ["my-codegen"]
+}
+```
+
+`["*"]` turns off entry points from all commands, including modules that a linter loads through a flag (`eslint -f ./fmt.js`); declare the real entries in `entry` instead.
+
+---
+
 ## JSX `<script src>` and `<link href>` Are Asset References
 
 Inside JSX/TSX files, lowercase intrinsic `<script src="...">` and `<link rel="stylesheet|modulepreload" href="...">` are tracked as asset references, same as in plain HTML files. This is needed for SSR frameworks like Hono where layout components emit HTML via JSX.
@@ -450,9 +502,7 @@ export const Layout = () => (
       <link rel="stylesheet" href="/static/style.css" />
       <script src="/static/app.js"></script>
     </head>
-    <body>
-      <h1>Hello</h1>
-    </body>
+    <body><h1>Hello</h1></body>
   </html>
 );
 ```
@@ -505,9 +555,11 @@ In monorepos, shared library packages have exported APIs consumed by external co
 
 ```jsonc
 {
-  "publicPackages": ["@myorg/shared-lib", "@myorg/ui-kit"],
+  "publicPackages": ["@myorg/shared-lib", "@myorg/ui-kit"]
 }
 ```
+
+When a workspace package is not `"private": true`, has an `exports`, `main` or `module` field, and has findings on the exports or members of its entry, fallow adds a `public-package-candidate` entry to `workspace_diagnostics[]` that names the package. Read it as a question: if the project publishes the package, add it to `publicPackages`. If the package is internal, set `"private": true` in its `package.json`, or leave the findings as they are. The entry changes no finding and no gate.
 
 This is the correct solution for library false positives in monorepos. Only use JSDoc visibility tags (`/** @public */`, `/** @internal */`, etc.) for individual exports in application packages.
 
@@ -519,7 +571,7 @@ Files loaded at runtime via plugin systems, locale directories, or lazy module p
 
 ```jsonc
 {
-  "dynamicallyLoaded": ["plugins/**/*.ts", "locales/**/*.json"],
+  "dynamicallyLoaded": ["plugins/**/*.ts", "locales/**/*.json"]
 }
 ```
 
@@ -541,12 +593,8 @@ Fallow tracks class member usage through instance variables. If you instantiate 
 
 ```typescript
 class MyService {
-  greet() {
-    return "hello";
-  } // NOT flagged: used via instance
-  unused() {
-    return "bye";
-  } // Flagged: never called
+  greet() { return 'hello'; }   // NOT flagged: used via instance
+  unused() { return 'bye'; }    // Flagged: never called
 }
 
 const svc = new MyService();
@@ -563,10 +611,10 @@ In `--production` mode, fallow detects production dependencies that are only imp
 
 ```typescript
 // If "zod" is in dependencies (not devDependencies):
-import type { ZodSchema } from "zod"; // Flagged as type-only dependency
+import type { ZodSchema } from 'zod';  // Flagged as type-only dependency
 
 // This is a real import, not type-only:
-import { z } from "zod"; // NOT flagged
+import { z } from 'zod';  // NOT flagged
 ```
 
 ```bash
@@ -585,10 +633,12 @@ The `type-only-dependencies` rule defaults to `warn`. Suppress with `"type-only-
 
 Fallow detects production dependencies that are only imported from test files (`*.test.*`, `*.spec.*`, `__tests__/**`). Since these packages are never used in production code, they should be in `devDependencies` instead.
 
+A test runner config or setup file (`vitest.config.*`, `vitest.unit.config.ts`, `jest.setup.*`, `playwright-ct.config.ts`) counts as a test file. Other config files (`astro.config.mjs`, `vite.config.ts`, `next.config.js`) count as production use, so a package that only they import is not reported as test-only.
+
 ```typescript
 // If "msw" is in dependencies (not devDependencies):
 // src/handlers.test.ts
-import { setupServer } from "msw/node"; // Flagged as test-only dependency
+import { setupServer } from 'msw/node';  // Flagged as test-only dependency
 
 // src/app.ts: no imports of "msw" here
 ```
@@ -637,17 +687,17 @@ Both require a `GITLAB_TOKEN` CI/CD variable (project access token with `api` sc
 `fallow license refresh` and `fallow license activate --trial` can fail with a backend error. The CLI always appends the raw HTTP status and the backend error code after the human hint, so scripts can grep for the code without parsing prose:
 
 ```
-fallow license refresh: your stored license is too stale to refresh. Reactivate with: fallow license activate --trial --email <addr> (HTTP 401, code token_stale)
+fallow license refresh: your stored license is too stale to refresh: set FALLOW_API_KEY to a full-access key and run `fallow license refresh` again (generate one at https://fallow.cloud/settings#api-keys) (HTTP 401, code token_stale)
 ```
 
 Stable codes the CLI surfaces today:
 
-| Code                  | Operation            | Meaning                                                                         |
-| --------------------- | -------------------- | ------------------------------------------------------------------------------- |
-| `token_stale`         | `refresh`            | Stored JWT is more than 45 days past its `exp`. Reactivate.                     |
-| `invalid_token`       | `refresh`            | Stored JWT is missing required claims (e.g. `sub`). Reactivate.                 |
-| `unauthorized`        | `refresh` or `trial` | Auth failed. Reactivate.                                                        |
-| `rate_limit_exceeded` | `trial`              | Trial endpoint is capped at 5 per hour per IP. Wait or use a different network. |
+| Code | Operation | Meaning |
+|------|-----------|---------|
+| `token_stale` | `refresh` | Stored JWT is more than 45 days past its `exp`. Surfaced only when no full-access API key was available to retry with. |
+| `invalid_token` | `refresh` | Stored JWT is missing required claims (e.g. `sub`). Reactivate. |
+| `unauthorized` | `refresh` or `trial` | Auth failed. Reactivate. |
+| `rate_limit_exceeded` | `trial` | Trial endpoint is capped at 5 per hour per IP. Wait or use a different network. |
 
 To detect a rate-limited trial signup in CI:
 

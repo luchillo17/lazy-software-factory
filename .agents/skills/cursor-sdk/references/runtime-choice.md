@@ -16,6 +16,7 @@ If two points pull opposite ways, Cloud is usually the safer pick for production
 
 ## Capability Matrix
 
+
 | Capability                         | Local                                 | Cloud (Cursor-hosted)                                         |
 | ---------------------------------- | ------------------------------------- | ------------------------------------------------------------- |
 | Opens real PRs                     | No                                    | Yes (`cloud.autoCreatePR: true`)                              |
@@ -28,6 +29,7 @@ If two points pull opposite ways, Cloud is usually the safer pick for production
 | Ambient Cursor settings            | Opt-in via `settingSources`           | Always enterprise/team hooks respected                        |
 | Requires GitHub repo               | No                                    | Yes (`cloud.repos[].url`)                                     |
 | Requires API key                   | For remote model calls (most prompts) | Always                                                        |
+
 
 ## Local Runtime — How It Actually Works
 
@@ -58,9 +60,7 @@ const agent = Agent.create({
   apiKey: process.env.CURSOR_API_KEY!,
   model: { id: "composer-2" },
   cloud: {
-    repos: [
-      { url: "https://github.com/your-org/your-repo", startingRef: "main" },
-    ],
+    repos: [{ url: "https://github.com/your-org/your-repo", startingRef: "main" }],
     autoCreatePR: true,
     skipReviewerRequest: true, // Keep CI quiet; flip to false for review-worthy changes
   },
@@ -93,8 +93,8 @@ When to prefer cloud:
 Perfectly fine, common pattern (e.g., local inspection + cloud PR). Each agent is independent; dispose both.
 
 ```typescript
-const localAgent = Agent.create({/* ... local */});
-const cloudAgent = Agent.create({/* ... cloud */});
+const localAgent = Agent.create({ /* ... local */ });
+const cloudAgent = Agent.create({ /* ... cloud */ });
 try {
   const summary = await Agent.prompt("Summarize the diff on HEAD", {
     apiKey,
@@ -108,3 +108,4 @@ try {
   await cloudAgent[Symbol.asyncDispose]();
 }
 ```
+

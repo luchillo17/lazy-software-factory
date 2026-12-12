@@ -1,21 +1,24 @@
 ---
 name: caveman-compress
 description: >
-  Compress natural language memory files (CLAUDE.md, todos, preferences) into caveman format
-  to save input tokens. Preserves all technical substance, code, URLs, and structure.
-  Compressed version overwrites the original file. Human-readable backup saved as FILE.original.md.
-  Trigger: /caveman-compress FILEPATH or "compress memory file"
+  Compress a memory file such as CLAUDE.md or a todo list into caveman format
+  to save input tokens, keeping a readable backup. Sends the file's text to the
+  configured model provider. Trigger: /caveman-compress.
 ---
 
 # Caveman Compress
 
 ## Purpose
 
+> **Data leaves the machine.** Compression sends the file's full text to the model provider that `scripts/compress.py` is configured for: the `claude` CLI, the Anthropic API, the `codex` CLI, `opencode`, or an OpenAI-compatible endpoint. Files whose names look like secrets (`.env`, `credentials`, `secrets`, `.netrc`, …) are refused before they are read, and a file whose text holds a credential (a private key block, or a cloud, Git host or model API token) is refused before anything is sent. Don't compress a file the provider shouldn't see.
+
 Compress natural language files (CLAUDE.md, todos, preferences) into caveman-speak to reduce input tokens. Compressed version overwrites original. Human-readable backup saved as `<filename>.original.md`, but NOT beside the source file — it lives in an out-of-tree data dir (`$XDG_DATA_HOME/caveman-compress/backups/<parent-dir-name>/`, or `%LOCALAPPDATA%\caveman-compress\backups\<parent-dir-name>\` on Windows) so skill auto-loaders don't re-ingest it as a live file.
 
 ## Trigger
 
 `/caveman-compress <filepath>` or when user asks to compress a memory file.
+
+**Requires an explicit filepath.** If the user pastes raw text instead of naming a file, do NOT improvise an inline compression — ask them for the filepath to compress, or offer to save the pasted text to a file first. Writing your own reasoning/commentary about the request into the compressed output (e.g. "User passed text directly, not a filepath...") is the exact failure this guards against — never let that leak into a saved file.
 
 ## Process
 
@@ -26,11 +29,10 @@ Compress natural language files (CLAUDE.md, todos, preferences) into caveman-spe
 python3 -m scripts <absolute_filepath>
 
 3. The CLI will:
-
 - detect file type (no tokens)
-- call Claude to compress
+- call configured provider to compress
 - validate output (no tokens)
-- if errors: cherry-pick fix with Claude (targeted fixes only, no recompression)
+- if errors: cherry-pick fix with same provider (targeted fixes only, no recompression)
 - retry up to 2 times
 - if still failing after 2 retries: report error to user, leave original file untouched
 
@@ -39,7 +41,6 @@ python3 -m scripts <absolute_filepath>
 ## Compression Rules
 
 ### Remove
-
 - Articles: a, an, the
 - Filler: just, really, basically, actually, simply, essentially, generally
 - Pleasantries: "sure", "certainly", "of course", "happy to", "I'd recommend"
@@ -48,7 +49,6 @@ python3 -m scripts <absolute_filepath>
 - Connective fluff: "however", "furthermore", "additionally", "in addition"
 
 ### Preserve EXACTLY (never modify)
-
 - Code blocks (fenced ``` and indented)
 - Inline code (`backtick content`)
 - URLs and links (full URLs, markdown links)
@@ -60,7 +60,6 @@ python3 -m scripts <absolute_filepath>
 - Environment variables (`$HOME`, `NODE_ENV`)
 
 ### Preserve Structure
-
 - All markdown headings (keep exact heading text, compress body below)
 - Bullet point hierarchy (keep nesting level)
 - Numbered lists (keep numbering)
@@ -68,7 +67,6 @@ python3 -m scripts <absolute_filepath>
 - Frontmatter/YAML headers in markdown files
 
 ### Compress
-
 - Use short synonyms: "big" not "extensive", "fix" not "implement a solution for", "use" not "utilize"
 - Fragments OK: "Run tests before commit" not "You should always run tests before committing"
 - Drop "you should", "make sure to", "remember to" — just state the action
@@ -76,9 +74,8 @@ python3 -m scripts <absolute_filepath>
 - Keep one example where multiple examples show the same pattern
 
 CRITICAL RULE:
-Anything inside `...` must be copied EXACTLY.
+Anything inside ``` ... ``` must be copied EXACTLY.
 Do not:
-
 - remove comments
 - remove spacing
 - reorder lines
@@ -89,7 +86,6 @@ Inline code (`...`) must be preserved EXACTLY.
 Do not modify anything inside backticks.
 
 If file contains code blocks:
-
 - Treat code blocks as read-only regions
 - Only compress text outside them
 - Do not merge sections around code
@@ -97,19 +93,15 @@ If file contains code blocks:
 ## Pattern
 
 Original:
-
 > You should always make sure to run the test suite before pushing any changes to the main branch. This is important because it helps catch bugs early and prevents broken builds from being deployed to production.
 
 Compressed:
-
 > Run tests before push to main. Catch bugs early, prevent broken prod deploys.
 
 Original:
-
 > The application uses a microservices architecture with the following components. The API gateway handles all incoming requests and routes them to the appropriate service. The authentication service is responsible for managing user sessions and JWT tokens.
 
 Compressed:
-
 > Microservices architecture. API gateway route all requests to services. Auth service manage user sessions + JWT tokens.
 
 ## Boundaries

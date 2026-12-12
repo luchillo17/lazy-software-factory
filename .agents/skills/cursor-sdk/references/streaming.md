@@ -4,6 +4,7 @@
 
 ## When to stream vs. just `wait()`
 
+
 | Situation                                             | Stream?         | `wait()`? |
 | ----------------------------------------------------- | --------------- | --------- |
 | Rendering live output to a user (CLI, chat, web UI)   | Yes             | Yes       |
@@ -11,6 +12,7 @@
 | CI step that wants to log tool calls for debugging    | Yes, to stderr  | Yes       |
 | Observability: recording every event for later replay | Yes, persist it | Yes       |
 | Polling another run you didn't launch                 | Stream is fine  | Yes       |
+
 
 You almost always want `wait()`. You sometimes don't want `stream()`. There is no "stream without wait" pattern that's correct — the stream tells you what happened, `wait()` tells you whether it succeeded.
 
@@ -32,10 +34,8 @@ for await (const event of run.stream()) {
       break;
     case "tool_call":
       console.error(`[tool] ${event.name} ${event.status} (${event.call_id})`);
-      if (event.args !== undefined)
-        console.error(`  args: ${JSON.stringify(event.args)}`);
-      if (event.result !== undefined)
-        console.error(`  result: ${JSON.stringify(event.result)}`);
+      if (event.args !== undefined) console.error(`  args: ${JSON.stringify(event.args)}`);
+      if (event.result !== undefined) console.error(`  result: ${JSON.stringify(event.result)}`);
       break;
     case "status":
       console.error(`[status] ${event.status}`);
@@ -106,6 +106,7 @@ Emitted once with `status: "running"` (args available, result undefined), then a
 
 Run lifecycle transitions. Matches `SDKStatusMessage`:
 
+
 | `status` value | Means                                   |
 | -------------- | --------------------------------------- |
 | `"CREATING"`   | Cloud run is being set up (clone, boot) |
@@ -114,6 +115,7 @@ Run lifecycle transitions. Matches `SDKStatusMessage`:
 | `"ERROR"`      | Run failed mid-flight                   |
 | `"CANCELLED"`  | Run was cancelled                       |
 | `"EXPIRED"`    | Run aged out                            |
+
 
 **Don't treat the `FINISHED` status event as "I can skip `wait()`"** — it's a heads-up, not a terminal result. `wait()` returns a `RunResult` with usage/duration/git info you can't get from the stream.
 
@@ -139,12 +141,8 @@ Request-ID tracking for correlation with server-side observability. Log `event.r
 
 ```typescript
 await agent.send(prompt, {
-  onDelta: ({ update }) => {
-    /* raw executor delta */
-  },
-  onStep: ({ step }) => {
-    /* batched step after text/thinking/tool settle */
-  },
+  onDelta: ({ update }) => { /* raw executor delta */ },
+  onStep:  ({ step })   => { /* batched step after text/thinking/tool settle */ },
 });
 ```
 
@@ -172,7 +170,7 @@ After cancel, continue consuming the stream until it ends; you'll see a terminal
 If you just want to know when the run transitions and don't care about content:
 
 ```typescript
-const unsubscribe = run.onDidChangeStatus((status) => {
+const unsubscribe = run.onDidChangeStatus(status => {
   console.error(`[status-listener] ${status}`);
 });
 
@@ -185,11 +183,7 @@ This doesn't require `stream()` and fires for every transition. Useful for a pro
 ## Observing a Run You Didn't Launch
 
 ```typescript
-const existing = await Agent.getRun(runId, {
-  runtime: "cloud",
-  agentId: "bc-abc123",
-  apiKey,
-});
+const existing = await Agent.getRun(runId, { runtime: "cloud", agentId: "bc-abc123", apiKey });
 if (existing.supports("stream")) {
   for await (const event of existing.stream()) {
     // same loop
@@ -210,3 +204,4 @@ The async iterator applies backpressure naturally — the runtime won't produce 
 - **Assuming tool `args`/`result` are always present** — they're optional; check before destructuring.
 - **Parsing `tool_call.result` as a specific shape without checking `name`** — every tool has its own shape. If you need strong typing, branch on `event.name` first.
 - **Reacting to `"status": "FINISHED"` as the end** — it's the terminal status, but `wait()` still has to resolve to give you usage/git/duration. Always `await run.wait()` too.
+

@@ -14,7 +14,7 @@ Use this skill to help someone **bootstrap a working integration quickly** and *
 This skill helps the user **build** with the SDK. It is not the place to validate, congratulate, or sell the SDK as a choice. The user's intent is the input; your job is execution.
 
 - **When the user names the SDK explicitly** (says "Cursor SDK", `@cursor/sdk`, `Agent.create`, `Agent.prompt`, etc.): assume they know what the SDK is and have decided to use it. Skip framing, skip pep talk, go straight to producing the integration. No "good news", no "the SDK is perfect for this", no "this is almost exactly the pattern X is designed for".
-- **When the user describes a problem the SDK fits but doesn't name it** ("I want a bot that reviews my PRs", "I want a script that asks Cursor questions about my repo"): the SDK isn't yet a confirmed choice. Surface it as a question, briefly, then wait: _"The Cursor SDK is what I'd reach for here — want me to design it that way, or do you have a different runtime in mind?"_ If they confirm, proceed. If they push back or want options, give options.
+- **When the user describes a problem the SDK fits but doesn't name it** ("I want a bot that reviews my PRs", "I want a script that asks Cursor questions about my repo"): the SDK isn't yet a confirmed choice. Surface it as a question, briefly, then wait: *"The Cursor SDK is what I'd reach for here — want me to design it that way, or do you have a different runtime in mind?"* If they confirm, proceed. If they push back or want options, give options.
 - **In either case, don't restate the user's intent back to them.** They know what they want. Get to the design.
 
 Avoid these specific openers (and their close cousins):
@@ -34,6 +34,7 @@ Prefer:
 
 Keep this page short. Read a reference file only when the user's task clearly falls inside it:
 
+
 | If the user is...                                                                    | Read                                                           |
 | ------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
 | Picking between local and cloud runtime, or not sure which they should use           | [`references/runtime-choice.md`](references/runtime-choice.md) |
@@ -43,6 +44,7 @@ Keep this page short. Read a reference file only when the user's task clearly fa
 | Configuring MCP servers (HTTP, stdio, cloud vs local transport, auth injection)      | [`references/mcp.md`](references/mcp.md)                       |
 | Using sub-agents, resume, artifacts, listing/inspecting agents, `Agent.messages`     | [`references/advanced.md`](references/advanced.md)             |
 | Building a specific integration (CI review bot, scheduled triage, chat, webhook)     | [`references/patterns.md`](references/patterns.md)             |
+
 
 Everything below is the minimum needed for 80% of tasks.
 
@@ -133,9 +135,7 @@ try {
 } catch (err) {
   if (err instanceof CursorAgentError) {
     // Didn't start. Auth, config, network. Fix environment, retry.
-    console.error(
-      `startup failed: ${err.message}, retryable=${err.isRetryable}`
-    );
+    console.error(`startup failed: ${err.message}, retryable=${err.isRetryable}`);
     process.exit(1);
   }
   throw err;
@@ -149,7 +149,7 @@ try {
 The SDK holds handles to local executors, persisted run stores, and cloud API clients. Not disposing means leaked child processes, open databases, and in long-running services, memory growth. Always dispose in a `finally`, or use `Agent.prompt()` (disposes for you), or use the `await using` syntax if your tsconfig targets it:
 
 ```typescript
-await using agent = Agent.create({/* ... */});
+await using agent = Agent.create({ /* ... */ });
 ```
 
 ### 4. Streaming is optional but `wait()` is (almost) required
@@ -189,9 +189,7 @@ If you're seeing 401s, the usual suspects are: key pasted with surrounding white
 ```typescript
 import { Cursor } from "@cursor/sdk";
 
-const models = await Cursor.models.list({
-  apiKey: process.env.CURSOR_API_KEY!,
-});
+const models = await Cursor.models.list({ apiKey: process.env.CURSOR_API_KEY! });
 ```
 
 `composer-2` is the current default for most integrations. `{ id: "auto" }` lets the server pick. Model IDs change; don't hardcode exotic ones without calling `Cursor.models.list()` first to confirm the caller has access.
@@ -220,11 +218,7 @@ You can inspect any agent/run by ID later:
 ```typescript
 // Cloud: IDs that start with "bc-" auto-route to the cloud API
 const info = await Agent.get("bc-abc123", { apiKey });
-const run = await Agent.getRun(runId, {
-  runtime: "cloud",
-  agentId: "bc-abc123",
-  apiKey,
-});
+const run = await Agent.getRun(runId, { runtime: "cloud", agentId: "bc-abc123", apiKey });
 
 // Local: you need the cwd where the agent was created
 const localInfo = await Agent.list({ runtime: "local", cwd: process.cwd() });
@@ -242,3 +236,4 @@ If the user's integration monitors, lists, or visualizes agents — dashboards o
 - `.cursor/hooks.json` hooks. Cloud agents execute them but the SDK doesn't manage them; see Cursor's Hooks docs.
 - Private workers / self-hosted cloud. Send users to the Private Workers docs.
 - Python / non-TS SDKs. There is no first-party SDK in other languages at time of writing; REST is the portable option.
+

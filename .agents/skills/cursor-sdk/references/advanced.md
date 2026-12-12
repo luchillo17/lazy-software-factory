@@ -13,21 +13,17 @@ const agent = Agent.create({
   apiKey: process.env.CURSOR_API_KEY!,
   model: { id: "composer-2" },
   cloud: {
-    repos: [
-      { url: "https://github.com/your-org/your-repo", startingRef: "main" },
-    ],
+    repos: [{ url: "https://github.com/your-org/your-repo", startingRef: "main" }],
   },
   agents: {
     "code-reviewer": {
       description: "Expert code reviewer for quality and security.",
-      prompt:
-        "Review code for bugs, security issues, and proven approaches. Be concrete and cite file:line.",
+      prompt: "Review code for bugs, security issues, and proven approaches. Be concrete and cite file:line.",
       model: "inherit",
     },
     "test-writer": {
       description: "Writes tests for code changes.",
-      prompt:
-        "Write comprehensive unit and integration tests. Use the project's test framework.",
+      prompt: "Write comprehensive unit and integration tests. Use the project's test framework.",
     },
   },
 });
@@ -54,11 +50,7 @@ Cloud sub-agents reference parent MCP servers by **name**, not inline config. In
 const agent = Agent.create({
   apiKey: process.env.CURSOR_API_KEY!,
   model: { id: "composer-2" },
-  cloud: {
-    repos: [
-      { url: "https://github.com/your-org/your-repo", startingRef: "main" },
-    ],
-  },
+  cloud: { repos: [{ url: "https://github.com/your-org/your-repo", startingRef: "main" }] },
   mcpServers: {
     postgres: {
       type: "http",
@@ -108,11 +100,7 @@ const run = await agent.send("continue where we left off");
 
 ```typescript
 // Local agents under a cwd:
-const local = await Agent.list({
-  runtime: "local",
-  cwd: process.cwd(),
-  limit: 20,
-});
+const local = await Agent.list({ runtime: "local", cwd: process.cwd(), limit: 20 });
 
 // Cloud agents for the caller:
 const cloud = await Agent.list({ runtime: "cloud", apiKey });
@@ -126,20 +114,12 @@ Both list calls return `{ items, nextCursor }`. Use `nextCursor` for pagination.
 ## Inspecting Runs
 
 ```typescript
-const runs = await Agent.listRuns(agentId, {
-  runtime: "local",
-  cwd: process.cwd(),
-});
-const run = await Agent.getRun(runs.items[0].id, {
-  runtime: "local",
-  cwd: process.cwd(),
-});
+const runs = await Agent.listRuns(agentId, { runtime: "local", cwd: process.cwd() });
+const run  = await Agent.getRun(runs.items[0].id, { runtime: "local", cwd: process.cwd() });
 
 // Replay the stream (works when the persisted events are available):
 if (run.supports("stream")) {
-  for await (const event of run.stream()) {
-    /* ... */
-  }
+  for await (const event of run.stream()) { /* ... */ }
 }
 ```
 
@@ -161,10 +141,7 @@ for (const r of runs.items) console.log(r.id);
 `run.conversation()` is scoped to one run. To get the full persisted conversation across all runs of an agent:
 
 ```typescript
-const messages = await Agent.messages.list(agentId, {
-  runtime: "local",
-  cwd: process.cwd(),
-});
+const messages = await Agent.messages.list(agentId, { runtime: "local", cwd: process.cwd() });
 ```
 
 Messages are a raw, schema-stable shape — user turns, assistant turns, metadata. You'll usually pass them through `extractReadableMessages(...)`-style helpers in your code to render.
@@ -185,9 +162,9 @@ Local agents currently return an empty list from `listArtifacts()` and throw fro
 ## Lifecycle: archive, unarchive, delete
 
 ```typescript
-await Agent.archive("bc-abc123", { apiKey });
+await Agent.archive("bc-abc123",   { apiKey });
 await Agent.unarchive("bc-abc123", { apiKey });
-await Agent.delete("bc-abc123", { apiKey });
+await Agent.delete("bc-abc123",    { apiKey });
 ```
 
 - **Archive** hides the agent from default lists but keeps history (`includeArchived: true` on `Agent.list({ runtime: "cloud" })` to include them).
@@ -201,9 +178,9 @@ Missing IDs throw. Don't swallow the error; a missing ID usually means your book
 ```typescript
 import { Cursor } from "@cursor/sdk";
 
-const me = await Cursor.me({ apiKey }); // apiKeyName, userEmail, createdAt
-const models = await Cursor.models.list({ apiKey }); // available model IDs
-const repos = await Cursor.repositories.list({ apiKey }); // GitHub repos the caller has connected
+const me      = await Cursor.me({ apiKey });               // apiKeyName, userEmail, createdAt
+const models  = await Cursor.models.list({ apiKey });       // available model IDs
+const repos   = await Cursor.repositories.list({ apiKey }); // GitHub repos the caller has connected
 ```
 
 - `Cursor.models.list()` — call before constructing options if you don't know what's available. Don't hardcode exotic model IDs.
@@ -258,3 +235,4 @@ Key choices:
 - `await using` syntax means you can't forget to dispose.
 - MCP config re-passed every call so resume works.
 - Persisted `agentId` in the caller's DB; resume on subsequent requests.
+

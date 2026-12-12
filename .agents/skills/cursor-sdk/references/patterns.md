@@ -14,8 +14,14 @@ Goal: when a PR opens, run a cloud agent against it, post review comments.
 import { Agent, CursorAgentError } from "@cursor/sdk";
 
 async function main() {
-  const { PR_URL, REPO_URL, HEAD_REF, BASE_REF, CURSOR_API_KEY, GITHUB_TOKEN } =
-    process.env;
+  const {
+    PR_URL,
+    REPO_URL,
+    HEAD_REF,
+    BASE_REF,
+    CURSOR_API_KEY,
+    GITHUB_TOKEN,
+  } = process.env;
 
   if (!CURSOR_API_KEY || !REPO_URL || !HEAD_REF) {
     console.error("Missing required env: CURSOR_API_KEY, REPO_URL, HEAD_REF");
@@ -139,11 +145,8 @@ async function main() {
 }
 
 async function readState(): Promise<{ agentId?: string; lastRunId?: string }> {
-  try {
-    return JSON.parse(await readFile(STATE_PATH, "utf-8"));
-  } catch {
-    return {};
-  }
+  try { return JSON.parse(await readFile(STATE_PATH, "utf-8")); }
+  catch { return {}; }
 }
 async function writeState(s: { agentId: string; lastRunId: string }) {
   await writeFile(STATE_PATH, JSON.stringify(s));
@@ -215,11 +218,7 @@ app.post("/agents/:userId/send", async (req, res) => {
   const options = {
     apiKey,
     model: { id: "composer-2" as const },
-    cloud: {
-      repos: [
-        { url: "https://github.com/your-org/workspace", startingRef: "main" },
-      ],
-    },
+    cloud: { repos: [{ url: "https://github.com/your-org/workspace", startingRef: "main" }] },
   };
 
   try {
@@ -284,12 +283,7 @@ async function dispatchOne(repoUrl: string, apiKey: string, prompt: string) {
   try {
     const run = await agent.send(prompt);
     const result = await run.wait();
-    return {
-      repoUrl,
-      agentId: agent.agentId,
-      status: result.status,
-      runId: result.id,
-    };
+    return { repoUrl, agentId: agent.agentId, status: result.status, runId: result.id };
   } catch (err) {
     if (err instanceof CursorAgentError) {
       return { repoUrl, error: err.constructor.name, message: err.message };
@@ -307,9 +301,7 @@ const repos = [
 const prompt = "Audit Dockerfile for outdated base images. Propose an update.";
 const apiKey = process.env.CURSOR_API_KEY!;
 
-const results = await Promise.allSettled(
-  repos.map((r) => dispatchOne(r, apiKey, prompt))
-);
+const results = await Promise.allSettled(repos.map(r => dispatchOne(r, apiKey, prompt)));
 console.log(JSON.stringify(results, null, 2));
 ```
 
@@ -323,15 +315,11 @@ Why this shape:
 **Rate-limit awareness**: fanning out 100 agents at once will hit backend limits. For large N, batch:
 
 ```typescript
-async function runInBatches<T, R>(
-  items: T[],
-  size: number,
-  fn: (item: T) => Promise<R>
-) {
+async function runInBatches<T, R>(items: T[], size: number, fn: (item: T) => Promise<R>) {
   const results: R[] = [];
   for (let i = 0; i < items.length; i += size) {
     const batch = items.slice(i, i + size);
-    results.push(...(await Promise.all(batch.map(fn))));
+    results.push(...await Promise.all(batch.map(fn)));
   }
   return results;
 }
@@ -349,3 +337,4 @@ Applied to all five patterns:
 - **`await using` or explicit `finally`.** Every `Agent.create` / `Agent.resume` needs an unambiguous disposal path.
 - **Pass `apiKey` explicitly.** Don't rely on ambient env in shared infrastructure code.
 - **Don't commit `CURSOR_API_KEY`.** Don't log it. Prefix-only (`cursor_01ab...`) when you need to confirm which key is in use.
+

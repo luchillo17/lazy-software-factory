@@ -6,19 +6,8 @@ MCP (Model Context Protocol) servers give the agent extra tools. The SDK support
 
 ```typescript
 type McpServerConfig =
-  | {
-      type?: "stdio";
-      command: string;
-      args?: string[];
-      env?: Record<string, string>;
-      cwd?: string;
-    }
-  | {
-      type?: "http" | "sse";
-      url: string;
-      headers?: Record<string, string>;
-      auth?: { CLIENT_ID: string; CLIENT_SECRET?: string; scopes?: string[] };
-    };
+  | { type?: "stdio"; command: string; args?: string[]; env?: Record<string,string>; cwd?: string }
+  | { type?: "http" | "sse"; url: string; headers?: Record<string,string>; auth?: { CLIENT_ID: string; CLIENT_SECRET?: string; scopes?: string[] } };
 ```
 
 Three patterns you'll actually use:
@@ -64,9 +53,7 @@ const agent = Agent.create({
   apiKey: process.env.CURSOR_API_KEY!,
   model: { id: "composer-2" },
   cloud: {
-    repos: [
-      { url: "https://github.com/your-org/your-repo", startingRef: "main" },
-    ],
+    repos: [{ url: "https://github.com/your-org/your-repo", startingRef: "main" }],
   },
   mcpServers: {
     linear: {
@@ -97,7 +84,7 @@ Dashboard-configured MCP servers are also respected on cloud. Users configure th
 **Inline `mcpServers` are not persisted.** If you resume an agent and expect the same MCP tool access, pass the config again:
 
 ```typescript
-const baseMcp = {/* ... */};
+const baseMcp = { /* ... */ };
 const agent = Agent.resume(agentId, {
   apiKey: process.env.CURSOR_API_KEY!,
   model: { id: "composer-2" },
