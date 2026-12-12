@@ -5,8 +5,8 @@ import {
 } from "@effect/platform-node";
 import { Effect, Layer, Stream } from "effect";
 import type { PlatformError } from "effect/PlatformError";
-import { ChildProcess } from "effect/unstable/process";
-import type { ChildProcessHandle } from "effect/unstable/process/ChildProcessSpawner";
+import { ChildProcess } from "effect/process";
+import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 
 /** Result of a captured subprocess (stdout/stderr as utf8 strings). */
 export interface CapturedProcessResult {

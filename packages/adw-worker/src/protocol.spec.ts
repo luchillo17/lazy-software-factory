@@ -64,7 +64,10 @@ describe("adw worker protocol framing", () => {
       const frame = yield* decodeWorkerFrame(line);
       assert.strictEqual(frame.kind, AdwWorkerFrameKind.Progress);
       if (frame.kind === AdwWorkerFrameKind.Progress) {
-        assert.strictEqual(frame.event.step, AdwWorkerStep.Provision);
+        assert.deepStrictEqual(frame.event, {
+          kind: AdwWorkerProgressKind.StepEnter,
+          step: AdwWorkerStep.Provision,
+        });
       }
     })
   );
@@ -102,7 +105,7 @@ describe("adw worker protocol framing", () => {
 
   it.effect("rejects unsupported protocol version", () =>
     Effect.gen(function* () {
-      const result = yield* decodeWorkerFrame(
+      const error = yield* decodeWorkerFrame(
         JSON.stringify({
           protocolVersion: 999,
           kind: AdwWorkerFrameKind.Progress,
@@ -111,15 +114,12 @@ describe("adw worker protocol framing", () => {
             step: AdwWorkerStep.Provision,
           },
         })
-      ).pipe(Effect.exit);
-      assert.isTrue(result._tag === "Failure");
-      if (result._tag === "Failure") {
-        const err = result.cause;
-        assert.isTrue(
-          String(err).includes("Unsupported worker protocol version") ||
-            err._tag === "Fail"
-        );
-      }
+      ).pipe(Effect.flip);
+      assert.instanceOf(error, AdwWorkerProtocolError);
+      assert.strictEqual(
+        error.message,
+        "Unsupported worker protocol version: 999"
+      );
     })
   );
 

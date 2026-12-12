@@ -41,30 +41,7 @@ else
   touch "$CURSOR_MODS/.keep"
 fi
 
-# Prefer root bin; fall back to esbuild resolved through vite (lockfile transitive).
-ESBUILD_BIN="$ROOT/node_modules/.bin/esbuild"
-if [[ ! -x "$ESBUILD_BIN" ]]; then
-  ESBUILD_BIN="$(
-    node --input-type=module -e '
-import { createRequire } from "node:module";
-import { existsSync, realpathSync } from "node:fs";
-import { join } from "node:path";
-const root = process.argv[1];
-const bin = join(root, "node_modules/.bin/esbuild");
-if (existsSync(bin)) { console.log(bin); process.exit(0); }
-try {
-  const vitePkg = realpathSync(join(root, "node_modules/vite/package.json"));
-  console.log(createRequire(vitePkg).resolve("esbuild/bin/esbuild"));
-} catch {
-  process.exit(1);
-}
-' "$ROOT"
-  )" || {
-    echo "esbuild not found (Factory lockfile / install required; expected via vite)" >&2
-    exit 1
-  }
-fi
-"$ESBUILD_BIN" "$ENTRY" \
+"$ROOT/node_modules/.bin/esbuild" "$ENTRY" \
   --bundle \
   --platform=node \
   --format=esm \

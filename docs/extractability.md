@@ -31,7 +31,7 @@ Practical options (pick one):
 
 Because `adw` depends on `adw-worker`, `runtime`, and `git-host` via `workspace:*` (and Runtime also depends on `adw-worker`), outside consumers usually need **all four packages resolvable together** (plus their npm peers such as `effect`). Do not expect a single-package install from the registry yet.
 
-Package entrypoints today export TypeScript source (`exports["."] → ./src/index.ts`). Consumers need a runner/toolchain that can load that (this repo uses Node ≥ 22.18 with type stripping / `tsx` — see root `package.json` `engines`).
+Package entrypoints export TypeScript source (`exports["."] → ./src/index.ts`). Consumers need a runner that supports it. This repo uses Node with type stripping or `tsx`. See the root `package.json` for supported Node versions.
 
 ## Invoking Host on a foreign cwd
 

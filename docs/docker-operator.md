@@ -7,7 +7,7 @@ Glossary: [`CONTEXT.md`](../CONTEXT.md). Cut: [`VISION.md`](./VISION.md) §5. Wo
 ## Prerequisites
 
 - Docker Engine on the operator machine (`docker` on `PATH`; daemon reachable)
-- Node `>=22.18` + `pnpm install` at this Factory root (controller + image build)
+- Node 24 LTS recommended, with `pnpm install --frozen-lockfile` at the Factory root (controller and image build)
 - Operator-machine credentials in shell or Factory checkout `.env`: **`CURSOR_API_KEY`**, **`GH_TOKEN`** (Issues, Contents, Pull requests). Shell wins over dotenv. Secrets ride **worker stdin** only — never image layers or `docker create -e`
 - Git identity in shell or `.env`: `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL`. Fresh container clones do not inherit host Git config
 - `gh` on `PATH` for TicketIntake on the operator host (Ship/`gh` inside the worker use the injected `GH_TOKEN`)
@@ -20,7 +20,9 @@ Glossary: [`CONTEXT.md`](../CONTEXT.md). Cut: [`VISION.md`](./VISION.md) §5. Wo
 pnpm adw:runner:build
 ```
 
-Produces local tag `lazy-software-factory/adw-worker:local`. Node uses an OCI digest; Debian packages resolve from a dated snapshot; direct package versions and architecture-specific `gh` artifacts are pinned and checksum-verified; worker dependencies come from the Factory lockfile. Pins live in `packages/adw-worker/runner/image-pins.env`. Override at run time with `ADW_RUNNER_IMAGE` (custom images must still pass the worker handshake). **No registry publish** in this path.
+The build defaults to `lazy-software-factory/adw-worker:local`. Set `ADW_RUNNER_IMAGE_TAG` to test a new SDK or worker build under a separate local tag. Set `ADW_RUNNER_IMAGE` at run time to use that image. Custom images must still pass the worker handshake.
+
+Node uses an OCI digest. Debian packages resolve from a dated snapshot. The build pins direct package versions and checksums for architecture-specific `gh` artifacts. Worker dependencies come from the Factory lockfile. Image pins live in `packages/adw-worker/runner/image-pins.env`. The build publishes nothing to a registry.
 
 ## Provider selection
 

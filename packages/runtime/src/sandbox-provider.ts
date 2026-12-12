@@ -8,8 +8,8 @@ import {
 } from "@lazy-software-factory/adw-worker";
 import { NodeCrypto } from "@effect/platform-node";
 import { Context, Effect, Layer, Scope } from "effect";
-import { Crypto } from "effect/Crypto";
-import type { ChildProcessHandle } from "effect/unstable/process/ChildProcessSpawner";
+import { SecureRandom } from "effect/crypto/SecureRandom";
+import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import {
   SandboxBusyError,
   SandboxCreateError,
@@ -170,7 +170,7 @@ export class SandboxProvider extends Context.Service<
     Layer.effect(
       SandboxProvider,
       Effect.gen(function* () {
-        const crypto = yield* Crypto;
+        const random = yield* SecureRandom;
         const profile = hostProfile();
 
         let activeId: string | undefined;
@@ -191,8 +191,8 @@ export class SandboxProvider extends Context.Service<
                 });
               }
 
-              const id = yield* crypto.randomUUIDv4.pipe(
-                Effect.mapError(
+              const id = yield* random.uuidV4().pipe(
+                Effect.catchDefect(
                   (cause) =>
                     new SandboxCreateError({
                       message: "Failed to allocate sandbox id",
@@ -388,7 +388,7 @@ export class SandboxProvider extends Context.Service<
 
         return SandboxProvider.of({ create, acquire });
       })
-    ).pipe(Layer.provide(NodeCrypto.layer));
+    ).pipe(Layer.provide(NodeCrypto.layerSecureRandom));
 
   /**
    * Default Host layer. Set `ADW_WORKER_MAIN` to the worker entry path

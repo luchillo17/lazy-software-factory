@@ -4,13 +4,7 @@ import {
   DOCKER_WORKSPACE_PATH,
 } from "@lazy-software-factory/runtime";
 import { Console, Effect, Layer, Option, Schema } from "effect";
-import {
-  CliConfig,
-  CliError,
-  Command,
-  Flag,
-  GlobalFlag,
-} from "effect/unstable/cli";
+import { CliConfig, CliError, Command, Flag, GlobalFlag } from "effect/cli";
 import { AdwProgressStderrLive } from "./adw-progress.ts";
 import {
   DEFAULT_ADW_RUNNER_IMAGE,
@@ -50,10 +44,10 @@ export const AdwSandboxProviderKindSchema = Schema.Enum(AdwSandboxProviderKind);
 export type AdwSandboxProviderKind = typeof AdwSandboxProviderKindSchema.Type;
 
 const optionalStringFlag = (name: string, description: string) =>
-  Flag.string(name).pipe(Flag.withDescription(description), Flag.optional);
+  Flag.String(name).pipe(Flag.withDescription(description), Flag.optional);
 
 const operatorFlagConfig = {
-  sandbox: Flag.choice("sandbox", [
+  sandbox: Flag.Literals("sandbox", [
     AdwSandboxProviderKind.Host,
     AdwSandboxProviderKind.Docker,
   ]).pipe(

@@ -93,7 +93,7 @@ const minimalAdwCollisionLayers = (options: {
       })
     ),
     WorkspaceProvision.Host.pipe(
-      Layer.provide(
+      Layer.provideMerge(
         Layer.succeed(
           GitHost,
           stubGitHost({

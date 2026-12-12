@@ -70,16 +70,16 @@ ENV HOME=/home/adw \
   NX_NATIVE_FILE_CACHE_DIRECTORY=/workspace/.nx/native-cache \
   NODE_ENV=production
 
-# Fail the build if Cursor helpers are required but missing/unloadable (adjacent-only
-# staging omitted transitive siblings like undici). Load connect-node so missing
-# transitive deps fail at image build. Native packages have no "main" — assert on disk.
+# Import the same SDK entry as the worker. Windows build contexts may lose
+# executable bits on the two Linux helpers.
 RUN chown -R adw:adw /opt/factory \
   && ! command -v nx >/dev/null \
   && ! command -v tsx >/dev/null \
   && if [ "${ADW_RUNNER_REQUIRE_CURSOR}" = "1" ]; then \
-    node -e "require.resolve('@cursor/sdk'); require('@connectrpc/connect-node');" \
-    && test -f "/opt/factory/node_modules/@cursor/${ADW_RUNNER_LINUX_NATIVE}/package.json" \
-    && test -d "/opt/factory/node_modules/@cursor/${ADW_RUNNER_LINUX_NATIVE}/bin"; \
+    cd /opt/factory \
+    && node --input-type=module -e "import { Agent } from '@cursor/sdk';" \
+    && chmod +x "node_modules/@cursor/${ADW_RUNNER_LINUX_NATIVE}/bin/rg" \
+                "node_modules/@cursor/${ADW_RUNNER_LINUX_NATIVE}/bin/cursorsandbox"; \
   fi
 
 USER adw

@@ -16,13 +16,21 @@ Single-context: root `CONTEXT.md` + `docs/adr/`. See `docs/agents/domain.md`.
 
 Isolate via **SandboxProvider** when that backend isolates (classic Docker / later cloud). Host sandbox **is** the named cwd: run Host ADW in that tree; provision checks out `adw/<ticketId>` there (`docs/host-self-build.md`). `--cwd` aims; it does not isolate. Linked git worktree (#60) is untested — not a Host isolation path.
 
+### Windows development
+
+Use the native Windows checkout. Prefer Git Bash for shell scripts. From PowerShell, invoke `& 'C:\Program Files\Git\bin\bash.exe' -lc 'pnpm --version'` to select Git Bash explicitly when `bash` resolves to WSL. Use the repo's Corepack pin and `pnpm install --frozen-lockfile` for normal installs. See [CONTRIBUTING.md](CONTRIBUTING.md) for upgrades.
+
 ### Skills install (Claude + Cursor)
 
 Canonical skills live in `.agents/skills/`. Claude Code uses `.claude/skills/` as **symlinks** to that tree — not copies. When adding or re-linking project skills, run `npx skills add <owner/repo> --agent claude-code cursor -y` (never Claude alone: the CLI copies). Full recipe and verify steps: `docs/agents/skills-install.md`.
 
 ### Effect (vendored reference)
 
-**Default:** Effect **4 beta** (exact `4.0.0-beta.x` pins) for `packages/*` and `apps/*` when it fits; libs/Node stdlib welcome (ADR-0008). Thin root `scripts/` need not use Effect. Prefer `effect/*` over `effect/unstable/*`. When writing or reviewing Effect code, read `repos/effect/` (and `repos/effect/LLMS.md` if present) for idiomatic usage, tests, module layout, and API design (ADR-0012). Treat `repos/` as read-only reference — do not edit or import from it; app code imports `effect` from npm. After studying the tree, you may add short notes under `docs/agents/effect-patterns/`.
+Prefer stable Effect 4 for `packages/*` and `apps/*` when it fits (ADR-0008). Libraries and Node APIs are welcome. Thin root scripts can use plain TypeScript. Check `@stability` on the exports you use, especially for CLI, process and crypto APIs.
+
+Before writing or reviewing Effect code, read `repos/effect/LLMS.md`, then consult the matching source and tests in `repos/effect/`. Keep the tree read-only and import application code from npm. Pin `effect`, `@effect/platform-node` and `@effect/vitest` to the same exact release. When changing that pin, run `node scripts/sync-effect-reference.ts` (ADR-0012). Record reusable patterns under `docs/agents/effect-patterns/`.
+
+For quick feedback on an edited file, run `pnpm exec effect-tsgo diagnostics --file <path> --format json --list-files`. Check that the file reports Effect v4 and that `summary.filesWithoutPlugin` is zero. Use `pnpm exec nx run <project>:typecheck` for the full library check. Keep Effect warnings visible and review new unstable APIs individually.
 
 ### Effect Schema closed sets
 

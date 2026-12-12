@@ -5,7 +5,7 @@ import {
 } from "@effect/platform-node";
 import { Effect, Layer, Stream } from "effect";
 import type { PlatformError } from "effect/PlatformError";
-import { ChildProcess } from "effect/unstable/process";
+import { ChildProcess } from "effect/process";
 import type { GhRunResult } from "./gh-runner.ts";
 import { GitHostError } from "./git-host.ts";
 

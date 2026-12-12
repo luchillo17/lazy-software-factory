@@ -72,7 +72,7 @@ describe("runShipAgent", () => {
 
   it.effect("opens PR with shipPrBody so numeric tickets link the Issue", () =>
     Effect.gen(function* () {
-      const bodies = yield* Ref.make<string[]>([]);
+      const bodies = yield* Ref.make<Array<string | undefined>>([]);
 
       const gitLayer = Layer.succeed(
         GitHost,

@@ -52,18 +52,14 @@ const hostProfile = (): BackendCapabilityProfile => ({
 describe("resolveEffectiveCapabilities", () => {
   it.effect("fails hard disk_quota before reporting effective metadata", () =>
     Effect.gen(function* () {
-      const result = yield* resolveEffectiveCapabilities(dockerProfile(), {
+      const error = yield* resolveEffectiveCapabilities(dockerProfile(), {
         hard: [AdwWorkerCapability.WorkspaceExec],
         hardFeatures: [AdwWorkerSandboxFeature.DiskQuota],
-      }).pipe(Effect.exit);
-      assert.strictEqual(result._tag, "Failure");
-      if (result._tag === "Failure") {
-        const err = result.cause;
-        assert.isTrue(
-          String(err).includes(AdwWorkerSandboxFeature.DiskQuota) ||
-            err._tag === "Fail"
-        );
-      }
+      }).pipe(Effect.flip);
+      assert.instanceOf(error, SandboxCapabilityError);
+      assert.deepStrictEqual(error.missing, [
+        AdwWorkerSandboxFeature.DiskQuota,
+      ]);
     })
   );
 
@@ -152,5 +148,3 @@ describe("resolveEffectiveCapabilities", () => {
     })
   );
 });
-
-void SandboxCapabilityError;

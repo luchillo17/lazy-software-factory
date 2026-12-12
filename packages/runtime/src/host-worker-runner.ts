@@ -13,8 +13,8 @@ import {
 } from "@lazy-software-factory/adw-worker";
 import { Effect, Fiber, Stream } from "effect";
 import type { PlatformError } from "effect/PlatformError";
-import { ChildProcess } from "effect/unstable/process";
-import type { ChildProcessHandle } from "effect/unstable/process/ChildProcessSpawner";
+import { ChildProcess } from "effect/process";
+import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import { SandboxWorkerError } from "./errors.ts";
 import { NodeChildProcessLive } from "./run-captured-process.ts";
 

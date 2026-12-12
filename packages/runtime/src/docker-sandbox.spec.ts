@@ -8,6 +8,7 @@ import {
 } from "@lazy-software-factory/adw-worker";
 import { NodeCrypto } from "@effect/platform-node";
 import { Effect, Layer, Ref } from "effect";
+import { SecureRandom } from "effect/crypto/SecureRandom";
 import { DOCKER_WORKSPACE_PATH } from "./docker-argv.ts";
 import { DockerCli } from "./docker-cli.ts";
 import {
@@ -90,6 +91,30 @@ describe("rejectDockerHostSourceIntake", () => {
 });
 
 describe("Docker SandboxProvider (faked CLI)", () => {
+  it.effect("reports UUID failures before allocating any resources", () =>
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<readonly string[][]>([]);
+      const layer = makeDockerSandboxProviderLayer({
+        image: "factory-adw-worker:test",
+      }).pipe(
+        Layer.provide(
+          Layer.mock(SecureRandom, {
+            uuidV4: () => Effect.die("random source unavailable"),
+          })
+        ),
+        Layer.provide(recordingDockerCli(seen))
+      );
+      const failure = yield* SandboxProvider.pipe(
+        Effect.flatMap((provider) => provider.acquire({})),
+        Effect.scoped,
+        Effect.provide(layer),
+        Effect.flip
+      );
+      assert.instanceOf(failure, SandboxCreateError);
+      assert.isEmpty(yield* Ref.get(seen));
+    })
+  );
+
   it.effect(
     "acquire creates volume + hardened container and reports unsupported quotas",
     () =>
@@ -98,7 +123,7 @@ describe("Docker SandboxProvider (faked CLI)", () => {
         const layer = makeDockerSandboxProviderLayer({
           image: "factory-adw-worker:test",
         }).pipe(
-          Layer.provide(NodeCrypto.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(recordingDockerCli(seen))
         );
 
@@ -160,7 +185,7 @@ describe("Docker SandboxProvider (faked CLI)", () => {
       const layer = makeDockerSandboxProviderLayer({
         image: "factory-adw-worker:test",
       }).pipe(
-        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeCrypto.layerSecureRandom),
         Layer.provide(recordingDockerCli(seen))
       );
 
@@ -191,7 +216,7 @@ describe("Docker SandboxProvider (faked CLI)", () => {
           image: "factory-adw-worker:test",
           defaultLimits: { cpu: 0.5 },
         }).pipe(
-          Layer.provide(NodeCrypto.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(recordingDockerCli(seen))
         );
 
@@ -251,7 +276,7 @@ describe("Docker SandboxProvider (faked CLI)", () => {
           image: "factory-adw-worker:test",
           maxConcurrentLeases: 1,
         }).pipe(
-          Layer.provide(NodeCrypto.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(recordingDockerCli(seen))
         );
 
@@ -282,7 +307,7 @@ describe("Docker SandboxProvider (faked CLI)", () => {
         const layer = makeDockerSandboxProviderLayer({
           image: "factory-adw-worker:test",
         }).pipe(
-          Layer.provide(NodeCrypto.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(recordingDockerCli(seen, { failCleanup: true }))
         );
 
@@ -313,7 +338,7 @@ describe("Docker SandboxProvider (faked CLI)", () => {
       const layer = makeDockerSandboxProviderLayer({
         image: "factory-adw-worker:test",
       }).pipe(
-        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeCrypto.layerSecureRandom),
         Layer.provide(recordingDockerCli(seen))
       );
 
@@ -336,7 +361,7 @@ describe("Docker SandboxProvider (faked CLI)", () => {
       const layer = makeDockerSandboxProviderLayer({
         image: "factory-adw-worker:test",
       }).pipe(
-        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeCrypto.layerSecureRandom),
         Layer.provide(recordingDockerCli(seen))
       );
 
@@ -358,5 +383,4 @@ describe("Docker SandboxProvider (faked CLI)", () => {
   );
 });
 
-void SandboxCreateError;
 void AdwWorkerTerminalKind;

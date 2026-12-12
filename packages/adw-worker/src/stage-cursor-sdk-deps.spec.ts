@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import { execFileSync } from "node:child_process";
-import { lstat, mkdtemp, readdir, readlink, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,75 +25,70 @@ const hostLinuxNative = (): string => {
   throw new Error(`unsupported arch for linux native staging: ${arch}`);
 };
 
-const findSymlinks = async (root: string): Promise<string[]> => {
-  const out: string[] = [];
-  const walk = async (dir: string): Promise<void> => {
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      const full = join(dir, entry.name);
-      if (entry.isSymbolicLink()) {
-        out.push(full);
-        continue;
-      }
-      if (entry.isDirectory()) {
-        const st = await lstat(full);
-        if (st.isDirectory()) await walk(full);
-      }
-    }
-  };
-  await walk(root);
-  return out;
-};
-
 describe("stage-cursor-sdk-deps", () => {
-  it("stages transitive production deps including undici (self-contained)", async () => {
-    const dest = await mkdtemp(join(tmpdir(), "cursor-mods-"));
-    const linuxNative = hostLinuxNative();
-    try {
-      execFileSync(
-        process.execPath,
-        [
-          stageScript,
-          "--root",
-          monorepoRoot,
-          "--dest",
-          dest,
-          "--linux-native",
-          linuxNative,
-        ],
-        { cwd: monorepoRoot, stdio: "pipe" }
-      );
+  it(
+    "stages a self-contained SDK and only the target Linux helpers",
+    { timeout: 30_000 },
+    async () => {
+      const runner = await mkdtemp(join(tmpdir(), "cursor-mods-"));
+      const staged = join(runner, "cursor-mods");
+      const dest = join(runner, "node_modules");
+      const linuxNative = hostLinuxNative();
+      try {
+        execFileSync(
+          process.execPath,
+          [
+            stageScript,
+            "--root",
+            monorepoRoot,
+            "--dest",
+            staged,
+            "--linux-native",
+            linuxNative,
+          ],
+          { cwd: monorepoRoot, stdio: "pipe" }
+        );
 
-      execFileSync(
-        process.execPath,
-        [
-          "-e",
-          "require.resolve('@cursor/sdk'); require('@connectrpc/connect-node'); require.resolve('undici');",
-        ],
-        {
-          env: { ...process.env, NODE_PATH: dest },
-          stdio: "pipe",
+        // Mirror the Dockerfile's COPY into the runner's node_modules.
+        await rename(staged, dest);
+        execFileSync(
+          process.execPath,
+          ["--input-type=module", "-e", "import { Agent } from '@cursor/sdk';"],
+          {
+            cwd: runner,
+            stdio: "pipe",
+          }
+        );
+
+        const sdk = JSON.parse(
+          await readFile(join(dest, "@cursor/sdk/package.json"), "utf8")
+        );
+        for (const dep of Object.keys(sdk.dependencies)) {
+          expect((await stat(join(dest, dep, "package.json"))).isFile()).toBe(
+            true
+          );
         }
-      );
-
-      expect((await stat(join(dest, "undici", "package.json"))).isFile()).toBe(
-        true
-      );
-      expect(
-        (
-          await stat(join(dest, "@cursor", linuxNative, "package.json"))
-        ).isFile()
-      ).toBe(true);
-      expect(
-        (await stat(join(dest, "@cursor", linuxNative, "bin"))).isDirectory()
-      ).toBe(true);
-
-      for (const link of await findSymlinks(dest)) {
-        const target = await readlink(link);
-        const resolved = resolve(join(link, ".."), target);
-        expect(resolved === dest || resolved.startsWith(`${dest}/`)).toBe(true);
+        expect((await readdir(join(dest, "@cursor"))).sort()).toEqual([
+          "sdk",
+          linuxNative,
+        ]);
+        const helper = JSON.parse(
+          await readFile(
+            join(dest, "@cursor", linuxNative, "package.json"),
+            "utf8"
+          )
+        );
+        expect(helper.version).toBe(
+          sdk.optionalDependencies[`@cursor/${linuxNative}`]
+        );
+        const entries = await readdir(dest, {
+          recursive: true,
+          withFileTypes: true,
+        });
+        expect(entries.filter((entry) => entry.isSymbolicLink())).toEqual([]);
+      } finally {
+        await rm(runner, { recursive: true, force: true });
       }
-    } finally {
-      await rm(dest, { recursive: true, force: true });
     }
-  });
+  );
 });

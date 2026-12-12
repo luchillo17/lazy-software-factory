@@ -32,7 +32,7 @@ const resolveApiKey = (
   if (fromOpts !== undefined && fromOpts !== "") {
     return Effect.succeed(fromOpts);
   }
-  return Config.option(Config.string("CURSOR_API_KEY"))
+  return Config.option(Config.String("CURSOR_API_KEY"))
     .parse(ConfigProvider.fromEnvRecord(process.env))
     .pipe(
       Effect.map(Option.getOrUndefined),
@@ -108,13 +108,13 @@ const resolveModelId = (
   if (fromRunEnv !== undefined && fromRunEnv !== "") {
     return Effect.succeed(fromRunEnv);
   }
-  return Config.option(Config.string("ADW_MODEL"))
+  return Config.option(Config.String("ADW_MODEL"))
     .parse(ConfigProvider.fromEnvRecord(process.env))
     .pipe(
       Effect.flatMap((opt) =>
         Option.match(opt, {
           onNone: () =>
-            Config.option(Config.string("CURSOR_MODEL")).parse(
+            Config.option(Config.String("CURSOR_MODEL")).parse(
               ConfigProvider.fromEnvRecord(process.env)
             ),
           onSome: (value) => Effect.succeed(Option.some(value)),

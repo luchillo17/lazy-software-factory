@@ -10,8 +10,8 @@ import {
 } from "@lazy-software-factory/adw-worker";
 import { NodeCrypto } from "@effect/platform-node";
 import { Cause, Effect, Exit, Fiber, Layer, Scope } from "effect";
-import { Crypto } from "effect/Crypto";
-import type { ChildProcessHandle } from "effect/unstable/process/ChildProcessSpawner";
+import { SecureRandom } from "effect/crypto/SecureRandom";
+import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import {
   DOCKER_WORKSPACE_PATH,
   dockerCreateArgs,
@@ -154,14 +154,14 @@ const stopTimeoutSecondsFromGrace = (
  * named volume per lease; worker protocol via `docker exec -i`.
  *
  * Docker daemon/context/image live here — not on ADW request types.
- * Requires {@link DockerCli} + {@link Crypto}; use
+ * Requires {@link DockerCli} + {@link SecureRandom}; use
  * {@link dockerSandboxProviderLayer} for the live CLI wiring.
  */
 export const makeDockerSandboxProviderLayer = (config: DockerSandboxOptions) =>
   Layer.effect(
     SandboxProvider,
     Effect.gen(function* () {
-      const crypto = yield* Crypto;
+      const random = yield* SecureRandom;
       const docker = yield* DockerCli;
       const maxConcurrent = config.maxConcurrentLeases ?? 32;
       const profile = dockerProfile(maxConcurrent, config.defaultLimits);
@@ -253,8 +253,8 @@ export const makeDockerSandboxProviderLayer = (config: DockerSandboxOptions) =>
               });
             }
 
-            const id = yield* crypto.randomUUIDv4.pipe(
-              Effect.mapError(
+            const id = yield* random.uuidV4().pipe(
+              Effect.catchDefect(
                 (cause) =>
                   new SandboxCreateError({
                     message: "Failed to allocate Docker sandbox id",
@@ -568,7 +568,7 @@ export const makeDockerSandboxProviderLayer = (config: DockerSandboxOptions) =>
 /** Live Docker provider: Node crypto + installed Docker CLI. */
 export const dockerSandboxProviderLayer = (config: DockerSandboxOptions) =>
   makeDockerSandboxProviderLayer(config).pipe(
-    Layer.provide(NodeCrypto.layer),
+    Layer.provide(NodeCrypto.layerSecureRandom),
     Layer.provide(
       DockerCli.layer({
         command: config.dockerCommand,

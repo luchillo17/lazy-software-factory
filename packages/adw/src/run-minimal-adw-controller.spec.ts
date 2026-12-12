@@ -83,8 +83,12 @@ describe("runMinimalAdw controller seam", () => {
         ticketId: "82",
         prompt: "implement",
       }).pipe(
-        Effect.provide(fake),
-        Effect.provide(Logger.layer([captureAdwProgressLogger(progressLines)]))
+        Effect.provide(
+          Layer.merge(
+            fake,
+            Logger.layer([captureAdwProgressLogger(progressLines)])
+          )
+        )
       );
 
       assert.strictEqual(

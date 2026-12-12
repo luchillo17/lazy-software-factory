@@ -3,9 +3,8 @@
  * Stage the lockfile-derived production dependency graph for @cursor/sdk
  * (and its Linux native helper) into a self-contained directory tree.
  *
- * Walks pnpm's virtual store from the SDK package outward so transitive
- * siblings (e.g. undici via @connectrpc/connect-node) are included — not
- * only packages adjacent to @cursor/sdk in one virtual-store node_modules.
+ * Follow pnpm's virtual store from the SDK package outward to include
+ * transitive dependencies without assuming a particular SDK release graph.
  *
  * Usage:
  *   node stage-cursor-sdk-deps.mjs --root <factory-root> --dest <dir> --linux-native <sdk-linux-*>
@@ -120,16 +119,6 @@ const copyPackageTree = (realPkgDir, destPkgDir) => {
   cpSync(realPkgDir, destPkgDir, { recursive: true, dereference: true });
 };
 
-const dropOtherPlatformNatives = (dest, linuxNative) => {
-  const cursorDir = join(dest, "@cursor");
-  if (!existsSync(cursorDir)) return;
-  for (const name of readdirSync(cursorDir)) {
-    if (!name.startsWith("sdk-")) continue;
-    if (name === linuxNative) continue;
-    rmSync(join(cursorDir, name), { recursive: true, force: true });
-  }
-};
-
 const findDanglingSymlinks = (root) => {
   const dangling = [];
   const walk = (dir) => {
@@ -182,11 +171,10 @@ const assertNoExternalSymlinks = (dest) => {
 const smokeLoad = (dest, linuxNative) => {
   const result = spawnSync(
     process.execPath,
-    [
-      "-e",
-      "require.resolve('@cursor/sdk'); require('@connectrpc/connect-node'); require.resolve('undici');",
-    ],
+    ["-e", "require('./@cursor/sdk');"],
     {
+      cwd: dest,
+      // The Docker build context names this directory cursor-mods until COPY.
       env: { ...process.env, NODE_PATH: dest },
       encoding: "utf8",
     }
@@ -197,12 +185,11 @@ const smokeLoad = (dest, linuxNative) => {
     );
   }
 
-  const nativePkg = join(dest, "@cursor", linuxNative, "package.json");
-  const nativeBin = join(dest, "@cursor", linuxNative, "bin");
-  if (!existsSync(nativePkg) || !existsSync(nativeBin)) {
-    throw new Error(
-      `staged @cursor/${linuxNative} missing package.json or bin/ under ${dest}`
-    );
+  for (const file of ["package.json", "bin/rg", "bin/cursorsandbox"]) {
+    const path = join(dest, "@cursor", linuxNative, file);
+    if (!statSync(path, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error(`staged Cursor helper missing: ${path}`);
+    }
   }
 };
 
@@ -239,10 +226,9 @@ const main = () => {
   }
 
   for (const [name, realPkg] of closure) {
+    if (name.startsWith("@cursor/sdk-") && name !== nativeKey) continue;
     copyPackageTree(realPkg, join(destAbs, ...name.split("/")));
   }
-
-  dropOtherPlatformNatives(destAbs, linuxNative);
 
   const dangling = findDanglingSymlinks(destAbs);
   if (dangling.length > 0) {

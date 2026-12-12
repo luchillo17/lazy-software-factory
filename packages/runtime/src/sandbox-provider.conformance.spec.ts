@@ -51,7 +51,7 @@ describe("provider conformance wiring", () => {
     image: "factory-adw-worker:conformance",
     maxConcurrentLeases: 2,
   }).pipe(
-    Layer.provide(NodeCrypto.layer),
+    Layer.provide(NodeCrypto.layerSecureRandom),
     Layer.provide(
       Layer.succeed(
         DockerCli,

@@ -4,7 +4,7 @@ The Factory Runtime (`packages/runtime`, EffectTS) owns sandbox lifecycle and ag
 
 **Prefer Effect when it fits** (`packages/*`, `apps/*`): services, Layers, Schema, Effect programs as the public shape; wrap foreign async with `Effect.tryPromise` (or equivalent) at the boundary. That includes Runtime, ADW, and Git host. Libraries and Node stdlib are welcome wherever they help — Effect is not a ban on deps. Thin root `scripts/` need not use Effect until they become a product surface.
 
-**Effect version:** pin Effect **4 beta** (`4.0.0-beta.x`, exact versions in package manifests) while the Factory is early alpha. Prefer stable `effect/*` imports; treat `effect/unstable/*` as opt-in. Bump betas deliberately; expect breaking changes until v4 stable (see ADR-0012).
+**Effect version.** Pin `effect`, `@effect/platform-node` and `@effect/vitest` to the same stable Effect 4 release and refresh the source reference together (ADR-0012). Check the `@stability` annotation on individual exports. APIs such as `effect/cli` and `effect/process` can still change in minor releases.
 
 [Sandcastle](https://github.com/mattpocock/sandcastle) is **not** part of our stack (no `@ai-hero/sandcastle` dependency for product paths). It remains prior-art reference for provider/worktree ideas only. Docker Sandboxes (`sbx`) are **not** required (Docker login tax); they may appear later as an optional `SandboxProvider`. Cloud/BYO providers (e.g. Vercel Sandbox on the Organization’s account) plug the same seam so orgs keep control of code and compute.
 

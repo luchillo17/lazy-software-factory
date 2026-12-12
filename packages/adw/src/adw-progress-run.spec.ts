@@ -14,11 +14,20 @@ import {
 } from "./attempt-caps.ts";
 import { AdwStatus } from "./enums.ts";
 import { GitHost } from "./git-host.ts";
+import { stubGitHost } from "./git-host-stub.ts";
 import { monorepoRoot } from "./monorepo-root.ts";
 import { runMinimalAdwGraph } from "./run-minimal-adw-graph.ts";
 import { submitReviewPassViaTools } from "./review-tool-test-helpers.ts";
 import { AdwTestCommands } from "./test-commands.ts";
 import { WorkspaceProvision } from "./workspace-provision.ts";
+
+const gitHostLayer = Layer.succeed(
+  GitHost,
+  stubGitHost({
+    push: () => Effect.void,
+    openPullRequest: () => Effect.succeed({ url: "https://example.test/pr/1" }),
+  })
+);
 
 describe("runMinimalAdwGraph progress events", () => {
   it.effect("emits step enter/result through Effect Logger on happy path", () =>
@@ -105,34 +114,7 @@ describe("runMinimalAdwGraph progress events", () => {
                 resume: () => Effect.die("unused"),
               })
             ),
-            Layer.succeed(
-              GitHost,
-              GitHost.of({
-                commitWorkingTree: () => Effect.void,
-                ensureRepo: () => Effect.void,
-                push: () => Effect.void,
-                openPullRequest: () =>
-                  Effect.succeed({ url: "https://example.test/pr/1" }),
-                remoteBranchExists: () => Effect.succeed(false),
-                findOpenPullRequest: () => Effect.succeed(null),
-              })
-            ),
-            WorkspaceProvision.Host.pipe(
-              Layer.provide(
-                Layer.succeed(
-                  GitHost,
-                  GitHost.of({
-                    commitWorkingTree: () => Effect.void,
-                    ensureRepo: () => Effect.void,
-                    push: () => Effect.void,
-                    openPullRequest: () =>
-                      Effect.succeed({ url: "https://example.test/pr/1" }),
-                    remoteBranchExists: () => Effect.succeed(false),
-                    findOpenPullRequest: () => Effect.succeed(null),
-                  })
-                )
-              )
-            ),
+            WorkspaceProvision.Host.pipe(Layer.provideMerge(gitHostLayer)),
             Layer.succeed(
               AdwTestCommands,
               AdwTestCommands.of({
@@ -227,18 +209,7 @@ describe("runMinimalAdwGraph progress events", () => {
                   }),
               })
             ),
-            Layer.succeed(
-              GitHost,
-              GitHost.of({
-                commitWorkingTree: () => Effect.void,
-                ensureRepo: () => Effect.void,
-                push: () => Effect.void,
-                openPullRequest: () =>
-                  Effect.succeed({ url: "https://example.test/pr/1" }),
-                remoteBranchExists: () => Effect.succeed(false),
-                findOpenPullRequest: () => Effect.succeed(null),
-              })
-            ),
+            gitHostLayer,
             Layer.succeed(
               AdwTestCommands,
               AdwTestCommands.of({

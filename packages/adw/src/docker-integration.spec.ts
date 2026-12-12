@@ -8,6 +8,7 @@
  * Fails clearly when Docker is unavailable (never silent-skip success).
  */
 import { assert, describe, it } from "@effect/vitest";
+import { beforeAll } from "vitest";
 import {
   AdwWorkerAdwStatus,
   AdwWorkerCapability,
@@ -30,10 +31,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { AdwProgressStderrLive } from "./adw-progress.ts";
-import {
-  DEFAULT_ADW_RUNNER_IMAGE,
-  resolveAdwRunnerImage,
-} from "./docker-runner-image.ts";
+import { DEFAULT_ADW_RUNNER_IMAGE } from "./docker-runner-image.ts";
 import { AdwStatus } from "./enums.ts";
 import { monorepoRoot } from "./monorepo-root.ts";
 import { runMinimalAdwController } from "./run-minimal-adw.ts";
@@ -59,23 +57,26 @@ const requireDockerDaemon = (): Effect.Effect<void> =>
     }
   });
 
-let imageBuilt = false;
+// A deterministic test image must never replace the operator's default worker.
+const testTag =
+  process.env["ADW_RUNNER_IMAGE_TAG"] ?? `${DEFAULT_ADW_RUNNER_IMAGE}-test`;
+const image = process.env["ADW_RUNNER_IMAGE"] ?? testTag;
 
-const buildRunnerImageOnce = (): void => {
-  process.env["ADW_RUNNER_DETERMINISTIC"] = "1";
-  if (imageBuilt) {
-    return;
-  }
+const buildRunnerImage = (): void => {
   const script = resolve(
     monorepoRoot,
     "packages/adw-worker/runner/build-image.sh"
   );
   execFileSync("bash", [script], {
     cwd: monorepoRoot,
+    env: {
+      ...process.env,
+      ADW_RUNNER_DETERMINISTIC: "1",
+      ADW_RUNNER_IMAGE_TAG: testTag,
+    },
     stdio: "inherit",
     timeout: 600_000,
   });
-  imageBuilt = true;
 };
 
 const dockerProviderLayer = (image: string) =>
@@ -93,7 +94,7 @@ const dockerProviderLayer = (image: string) =>
     AdwProgressStderrLive
   );
 
-const assertNoAdwLeaks = (): Effect.Effect<void> =>
+const readAdwResources = () =>
   Effect.gen(function* () {
     const cli = yield* DockerCli;
     const containers = yield* cli.run({
@@ -106,12 +107,6 @@ const assertNoAdwLeaks = (): Effect.Effect<void> =>
       ],
     });
     yield* requireDockerOk(containers, "docker ps leak check");
-    assert.strictEqual(
-      containers.stdout.trim(),
-      "",
-      "ADW containers must be removed"
-    );
-
     const volumes = yield* cli.run({
       args: [
         "volume",
@@ -122,11 +117,8 @@ const assertNoAdwLeaks = (): Effect.Effect<void> =>
       ],
     });
     yield* requireDockerOk(volumes, "docker volume ls leak check");
-    assert.strictEqual(
-      volumes.stdout.trim(),
-      "",
-      "ADW volumes must be removed"
-    );
+    const ids = (text: string) => text.split(/\s+/).filter(Boolean).sort();
+    return { containers: ids(containers.stdout), volumes: ids(volumes.stdout) };
   }).pipe(Effect.provide(DockerCli.layer()));
 
 const containerNameForLease = (leaseId: string): string =>
@@ -143,14 +135,23 @@ const stubWorkerSource = (secondLineAction: string): string =>
   ].join("");
 
 describe("Docker real-container Minimal ADW", () => {
+  // Keep pre-existing operator volumes intact and check for leaked test resources.
+  let baseline: Effect.Success<ReturnType<typeof readAdwResources>>;
+  beforeAll(async () => {
+    await Effect.runPromise(requireDockerDaemon());
+    baseline = await Effect.runPromise(readAdwResources());
+    buildRunnerImage();
+  });
+
+  const assertNoAdwLeaks = () =>
+    readAdwResources().pipe(
+      Effect.map((current) => assert.deepStrictEqual(current, baseline))
+    );
+
   it.live(
     "one isolated ADW reaches Ship and releases container + volume",
     () =>
       Effect.gen(function* () {
-        yield* requireDockerDaemon();
-        yield* Effect.sync(buildRunnerImageOnce);
-
-        const image = resolveAdwRunnerImage();
         const controlled = yield* runMinimalAdwController({
           ticketId: "84",
           prompt: "deterministic docker ship",
@@ -185,10 +186,6 @@ describe("Docker real-container Minimal ADW", () => {
     "two concurrent Minimal ADWs reach Ship in separate containers",
     () =>
       Effect.gen(function* () {
-        yield* requireDockerDaemon();
-        yield* Effect.sync(buildRunnerImageOnce);
-
-        const image = resolveAdwRunnerImage();
         const layer = dockerProviderLayer(image);
 
         const fiber = yield* Effect.forkChild(
@@ -209,27 +206,28 @@ describe("Docker real-container Minimal ADW", () => {
           ).pipe(Effect.provide(layer))
         );
 
-        // While both run, prove distinct live containers (and thus volumes).
-        yield* Effect.sleep("400 millis");
+        // Docker Desktop startup time varies. Observe actual overlap instead
+        // of taking a single snapshot before the containers have started.
         const cli = yield* DockerCli;
-        const live = yield* cli.run({
-          args: [
-            "ps",
-            "--quiet",
-            "--filter",
-            "label=lazy.software.factory.adw=1",
-          ],
-        });
-        yield* requireDockerOk(live, "concurrent docker ps");
-        const liveIds = live.stdout
-          .trim()
-          .split("\n")
-          .map((s) => s.trim())
-          .filter((s) => s.length > 0);
-        assert.isTrue(
-          liveIds.length >= 2,
-          `expected ≥2 concurrent ADW containers, saw ${liveIds.length}`
-        );
+        let concurrent = 0;
+        for (let attempt = 0; attempt < 30 && concurrent < 2; attempt++) {
+          yield* Effect.sleep("100 millis");
+          const live = yield* cli.run({
+            args: [
+              "ps",
+              "--quiet",
+              "--filter",
+              "label=lazy.software.factory.adw=1",
+              "--filter",
+              `ancestor=${image}`,
+            ],
+          });
+          yield* requireDockerOk(live, "concurrent docker ps");
+          concurrent = live.stdout
+            .split(/\s+/)
+            .filter((id) => id && !baseline.containers.includes(id)).length;
+        }
+        assert.isAtLeast(concurrent, 2, "expected concurrent ADW containers");
 
         const [a, b] = yield* Fiber.join(fiber);
 
@@ -259,10 +257,6 @@ describe("Docker real-container Minimal ADW", () => {
     "isolation: peer workspace and host sentinel are not reachable",
     () =>
       Effect.gen(function* () {
-        yield* requireDockerDaemon();
-        yield* Effect.sync(buildRunnerImageOnce);
-
-        const image = resolveAdwRunnerImage();
         const sentinelDir = yield* Effect.tryPromise(() =>
           mkdtemp(join(tmpdir(), "adw-host-sentinel-"))
         );
@@ -351,7 +345,7 @@ describe("Docker real-container Minimal ADW", () => {
               "Factory host checkout must not be bind-mounted"
             );
           })
-        ).pipe(Effect.provide(layer), Effect.provide(DockerCli.layer()));
+        ).pipe(Effect.provide(Layer.mergeAll(layer, DockerCli.layer())));
 
         yield* assertNoAdwLeaks();
       }),
@@ -362,10 +356,6 @@ describe("Docker real-container Minimal ADW", () => {
     "cancellation stops worker and releases container, volume, and capacity slot",
     () =>
       Effect.gen(function* () {
-        yield* requireDockerDaemon();
-        yield* Effect.sync(buildRunnerImageOnce);
-
-        const image = resolveAdwRunnerImage();
         // Hang after handshake so cancel exercises SIGTERM→SIGKILL + release.
         const hangWorker = stubWorkerSource("setTimeout(()=>{},6e4)");
         const layer = dockerSandboxProviderLayer({
@@ -424,10 +414,6 @@ describe("Docker real-container Minimal ADW", () => {
     "ADW failure, cancellation, and protocol error release all resources",
     () =>
       Effect.gen(function* () {
-        yield* requireDockerDaemon();
-        yield* Effect.sync(buildRunnerImageOnce);
-
-        const image = resolveAdwRunnerImage();
         const completedFailureWorker = stubWorkerSource(
           `write({protocolVersion:${AdwWorkerProtocolVersion.V1},kind:'${AdwWorkerFrameKind.Terminal}',outcome:{kind:'${AdwWorkerTerminalKind.Completed}',result:{ticketId:'85-failed',status:'${AdwWorkerAdwStatus.Failed}',detail:'deterministic failure'},effectiveCapabilities:{capabilities:['${AdwWorkerCapability.WorkspaceExec}'],maxConcurrentLeases:1,isolation:'${AdwWorkerIsolation.Container}'}}})`
         );
@@ -540,5 +526,3 @@ describe("Docker real-container Minimal ADW", () => {
     { timeout: 300_000 }
   );
 });
-
-void DEFAULT_ADW_RUNNER_IMAGE;

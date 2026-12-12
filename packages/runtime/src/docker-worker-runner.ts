@@ -6,7 +6,7 @@ import {
   encodeWorkerHandshake,
 } from "@lazy-software-factory/adw-worker";
 import { Effect, Stream } from "effect";
-import { ChildProcess } from "effect/unstable/process";
+import { ChildProcess } from "effect/process";
 import type { WorkerProcessLaunch } from "./host-worker-runner.ts";
 import { SandboxWorkerError } from "./errors.ts";
 import { NodeChildProcessLive } from "./run-captured-process.ts";

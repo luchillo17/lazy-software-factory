@@ -11,6 +11,7 @@ import {
   Schema,
 } from "effect";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { AdwProgressStderrLive } from "./adw-progress.ts";
 import { AdwStatus } from "./enums.ts";
 import { GitHubTicketIntakeLive } from "./github-ticket-intake.ts";
@@ -31,11 +32,22 @@ export const hostAdwWorkerMainPath = join(
   "packages/adw/src/adw-worker-main.ts"
 );
 
+/**
+ * Absolute tsx loader. A bare `tsx` specifier resolves from the sandbox cwd,
+ * which is the target repo on a foreign-cwd Host run.
+ */
+export const hostTsxLoaderPath = join(
+  monorepoRoot,
+  "node_modules/tsx/dist/loader.mjs"
+);
+// Node's ESM loader interprets a Windows drive letter as a URL scheme.
+export const hostTsxLoaderUrl = pathToFileURL(hostTsxLoaderPath).href;
+
 /** Host SandboxProvider that spawns the versioned ADW worker. */
 export const hostSandboxProviderLayer = SandboxProvider.host({
   workerLaunch: {
     command: process.execPath,
-    args: ["--import", "tsx", hostAdwWorkerMainPath],
+    args: ["--import", hostTsxLoaderUrl, hostAdwWorkerMainPath],
   },
 });
 
@@ -106,7 +118,7 @@ const optionalEnv = (
 ): string | undefined =>
   Option.getOrUndefined(
     Effect.runSync(
-      Config.option(Config.string(name))
+      Config.option(Config.String(name))
         .parse(ConfigProvider.fromEnvRecord(env))
         .pipe(Effect.orElseSucceed(() => Option.none()))
     )
